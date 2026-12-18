@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import {
   apiFetch,
   clearAuthTokens,
+  consumeNativePkceVerifier,
   getServerUrl,
   initApi,
   needsServerConfig,
   onUnauthorized,
+  refreshMediaTokenIfStale,
   setAuthTokens,
 } from "./lib/api";
 import { refreshDiscover, refreshDiscoverStatus } from "./lib/discover";
@@ -22,7 +24,7 @@ import {
 import { refreshNews } from "./lib/newsFeed";
 import { restore } from "./lib/player";
 import { getState, useStore } from "./lib/store";
-import { flushPendingSync, pullAndSync, startCloudSync, stopCloudSync } from "./lib/sync";
+import { flushPendingSync, pullAndSync, startCloudSync, stopCloudSync, useSyncStatus } from "./lib/sync";
 import { Algorithm } from "./views/Algorithm";
 import { Channels } from "./views/Channels";
 import { Feed } from "./views/Feed";
@@ -49,6 +51,7 @@ type AuthState = {
   protected: boolean;
   authenticated: boolean;
   syncEnabled: boolean;
+  connectionError?: boolean;
   email?: string;
   name?: string;
   authError?: string | null;
@@ -60,6 +63,7 @@ export function App() {
   const theme = useStore((s) => s.settings.theme);
   const channelCount = useStore((s) => s.channels.length);
   const newsSourceCount = useStore((s) => s.newsSources.length);
+  const sync = useSyncStatus();
   const [auth, setAuth] = useState<AuthState>({
     checking: true,
     needsServer: false,
@@ -89,7 +93,8 @@ export function App() {
 
     try {
       const res = await apiFetch("/api/auth/status", { cache: "no-store" });
-      const data = res.ok ? await res.json() : { protected: false, authenticated: true };
+      if (!res.ok) throw new Error(`Server returned ${res.status}`);
+      const data = await res.json();
       if (typeof data.mediaToken === "string") {
         await setAuthTokens({ mediaToken: data.mediaToken });
       }
@@ -100,6 +105,7 @@ export function App() {
         protected: Boolean(data.protected),
         authenticated: Boolean(data.authenticated),
         syncEnabled: Boolean(data.syncEnabled),
+        connectionError: false,
         email: typeof data.user?.email === "string" ? data.user.email : typeof data.email === "string" ? data.email : undefined,
         name: typeof data.user?.name === "string" ? data.user.name : undefined,
         authError: null,
@@ -118,13 +124,17 @@ export function App() {
           methods: { google: false, password: false },
         });
       } else {
+        const local = getState();
+        const hasOfflineLibrary = local.channels.length > 0 || local.newsSources.length > 0;
         setAuth({
           checking: false,
           needsServer: false,
           serverUrl: currentServer,
-          protected: false,
-          authenticated: true,
+          protected: !hasOfflineLibrary,
+          authenticated: hasOfflineLibrary,
           syncEnabled: false,
+          connectionError: true,
+          authError: hasOfflineLibrary ? null : "Could not reach the Longform server. Check your connection and try again.",
           methods: { google: false, password: false },
         });
       }
@@ -144,6 +154,16 @@ export function App() {
     refreshAuth();
   }, [refreshAuth]);
 
+  // If the app started offline or during a brief server restart, reconnect automatically once online.
+  useEffect(() => {
+    if (!auth.connectionError) return;
+    const onOnline = () => {
+      refreshAuth().catch(() => {});
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [auth.connectionError, refreshAuth]);
+
   // Native deep link handler for Google OAuth callback (longform://auth/callback?code=...)
   useEffect(() => {
     return onDeepLink(async (rawUrl) => {
@@ -158,10 +178,11 @@ export function App() {
         }
         const code = parsed.searchParams.get("code");
         if (!code) return;
+        const codeVerifier = await consumeNativePkceVerifier();
         const res = await apiFetch("/api/auth/native/exchange", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code }),
+          body: JSON.stringify({ code, ...(codeVerifier ? { codeVerifier } : {}) }),
         });
         if (!res.ok) {
           setAuth((a) => ({ ...a, authError: "failed" }));
@@ -203,6 +224,7 @@ export function App() {
     refreshFeeds().then(() => refreshDiscover()).catch(() => {});
     refreshNews();
     const onForeground = () => {
+      refreshMediaTokenIfStale().catch(() => {});
       refreshFeeds().then(() => refreshDiscover()).catch(() => {});
       refreshNews();
       if (auth.syncEnabled) pullAndSync().catch(() => {});
@@ -244,11 +266,31 @@ export function App() {
           needsServer={auth.needsServer}
           serverUrl={auth.serverUrl}
           initialError={auth.authError}
+          canRetry={Boolean(auth.connectionError && !auth.methods.google && !auth.methods.password)}
           onServerConnected={refreshAuth}
           onUnlocked={refreshAuth}
         />
         <Toasts />
       </>
+    );
+  }
+
+  // Avoid flashing Onboarding on a fresh phone/laptop browser before initial cloud sync arrives.
+  const awaitingInitialSync =
+    auth.syncEnabled &&
+    !channelCount &&
+    !newsSourceCount &&
+    sync.lastSyncedAt === null &&
+    (sync.state === "idle" || sync.state === "syncing");
+
+  if (awaitingInitialSync) {
+    return (
+      <div className="lock-screen">
+        <div className="lock-card" style={{ textAlign: "center", justifyItems: "center" }}>
+          <img className="appicon" src="/icons/icon-512.png" alt="" />
+          <p className="lede" style={{ marginTop: 8 }}>Syncing your library…</p>
+        </div>
+      </div>
     );
   }
 

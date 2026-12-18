@@ -1,10 +1,13 @@
 import { XMLParser } from "fast-xml-parser";
-import { Innertube } from "youtubei.js";
+import { Innertube, Log } from "youtubei.js";
 import { parseChapters } from "../src/lib/chapters.ts";
-import type { ChannelFeed, ChannelHit, Video } from "../src/lib/types.ts";
+import type { ChannelFeed, ChannelHit, Chapter, Video } from "../src/lib/types.ts";
 import { cached, peekCached, putCached, remember } from "./cache.ts";
 import { getStoredChannelFeed, saveStoredChannelFeed, touchCatalogVideos, updateCatalogTranscript, upsertCatalogVideos } from "./db.ts";
 import { withYoutubeGate } from "./ratelimit.ts";
+
+// Suppress noisy non-fatal YouTube layout parser mismatches in production logs.
+Log.setLevel(Log.Level.NONE);
 
 const CHANNEL_ID = /^UC[\w-]{22}$/;
 const VIDEO_ID = /^[\w-]{11}$/;
@@ -378,9 +381,11 @@ export async function fetchAuthoritativeVideo(videoId: string): Promise<{
   title: string;
   channelId: string;
   channel: string;
+  published?: string;
   seconds: number | null;
   description?: string;
   chapters?: string[];
+  chapterPairs?: Chapter[];
 } | null> {
   if (!VIDEO_ID.test(videoId)) return null;
   try {
@@ -394,17 +399,23 @@ export async function fetchAuthoritativeVideo(videoId: string): Promise<{
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 360);
-      const chapters = parseChapters(rawDesc).map(([, t]) => t);
+      const chapterPairs = parseChapters(rawDesc);
+      const chapters = chapterPairs.map(([, t]) => t);
       const seconds = typeof bi.duration === "number" && bi.duration > 0 ? bi.duration : null;
       if (seconds) remember(`len:${videoId}`, LENGTH_TTL, seconds, "lengths");
+      const rawDate = String((info as { primary_info?: { published?: { text?: string } } }).primary_info?.published?.text ?? "");
+      const parsedDate = rawDate ? Date.parse(rawDate) : Number.NaN;
+      const published = Number.isFinite(parsedDate) ? new Date(parsedDate).toISOString() : "";
       const record = {
         id: videoId,
         title: String(bi.title),
         channelId: String(bi.channel_id ?? ""),
         channel: String(bi.author ?? ""),
+        published,
         seconds,
         ...(description ? { description } : {}),
         ...(chapters.length ? { chapters } : {}),
+        ...(chapterPairs.length ? { chapterPairs } : {}),
       };
       upsertCatalogVideos([
         {
@@ -412,9 +423,10 @@ export async function fetchAuthoritativeVideo(videoId: string): Promise<{
           title: record.title,
           channelId: record.channelId,
           channel: record.channel,
-          published: "",
+          published: record.published,
           seconds: record.seconds,
           description: record.description,
+          ...(chapterPairs.length ? { chapters: chapterPairs } : {}),
         },
       ]);
       return record;

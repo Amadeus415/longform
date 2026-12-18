@@ -2,9 +2,10 @@ node_modules
 dist
 data
 .git
-.vercel
 .env
 .env.local
 ios
 android
+extension
 docs/screenshots
+docs/eval-results.json

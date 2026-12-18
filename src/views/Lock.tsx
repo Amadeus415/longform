@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { apiFetch, apiUrl, setAuthTokens, setServerUrl, testServerHealth } from "../lib/api";
+import { apiFetch, apiUrl, createNativePkce, setAuthTokens, setServerUrl, testServerHealth } from "../lib/api";
 import { isNative, openAuthBrowser } from "../lib/native";
 import { Icon } from "./ui";
 
@@ -16,6 +16,7 @@ export function Lock({
   needsServer = false,
   serverUrl = "",
   initialError = null,
+  canRetry = false,
   onServerConnected,
   onUnlocked,
 }: {
@@ -23,6 +24,7 @@ export function Lock({
   needsServer?: boolean;
   serverUrl?: string;
   initialError?: string | null;
+  canRetry?: boolean;
   onServerConnected: () => Promise<void>;
   onUnlocked: () => Promise<void>;
 }) {
@@ -104,7 +106,14 @@ export function Lock({
 
   const startGoogle = async () => {
     setError(null);
-    const url = apiUrl(native ? "/api/auth/google?client=native" : "/api/auth/google");
+    let path = "/api/auth/google";
+    if (native) {
+      const pkce = await createNativePkce();
+      const params = new URLSearchParams({ client: "native" });
+      if (pkce?.challenge) params.set("code_challenge", pkce.challenge);
+      path = `/api/auth/google?${params.toString()}`;
+    }
+    const url = apiUrl(path);
     try {
       await openAuthBrowser(url);
     } catch {
@@ -136,7 +145,7 @@ export function Lock({
                 inputMode="url"
                 value={serverInput}
                 onChange={(e) => (setServerInput(e.target.value), setError(null))}
-                placeholder="https://longform.fly.dev"
+                placeholder="https://longform-production.up.railway.app"
                 autoCapitalize="off"
                 autoCorrect="off"
                 autoFocus
@@ -153,7 +162,26 @@ export function Lock({
             </button>
           )}
 
-          {error && <p className="lock-error" role="alert">{error}</p>}
+          {canRetry && (
+          <button
+            className="btn accent big press"
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await onUnlocked();
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "Reconnecting…" : "Try again"}
+          </button>
+        )}
+
+        {error && <p className="lock-error" role="alert">{error}</p>}
         </div>
       </div>
     );
@@ -192,6 +220,25 @@ export function Lock({
               {busy ? "Unlocking…" : "Unlock"}
             </button>
           </form>
+        )}
+
+        {canRetry && (
+          <button
+            className="btn accent big press"
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await onUnlocked();
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "Reconnecting…" : "Try again"}
+          </button>
         )}
 
         {error && <p className="lock-error" role="alert">{error}</p>}

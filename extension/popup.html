@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Longform for YouTube</title>
+    <link rel="stylesheet" href="popup.css">
+    <script src="settings.js" defer></script>
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Longform</h1>
+      <p class="description">Filter your YouTube feed.</p>
+      <form>
+        <fieldset disabled>
+          <label class="toggle">
+            <span>Enable filtering</span>
+            <input name="enabled" type="checkbox" role="switch">
+          </label>
+          <label class="toggle">
+            <span>Hide YouTube Shorts</span>
+            <input name="hideShorts" type="checkbox" role="switch">
+          </label>
+          <p id="phrase-hint" class="hint">Enter one title phrase per line.</p>
+          <label class="phrases">
+            <span>Block phrases</span>
+            <textarea name="blockedPhrases" rows="5" aria-describedby="phrase-hint" spellcheck="false"></textarea>
+          </label>
+          <label class="phrases">
+            <span>Allow phrases</span>
+            <textarea name="allowedPhrases" rows="2" aria-describedby="phrase-hint allow-hint" spellcheck="false"></textarea>
+          </label>
+          <p id="allow-hint" class="hint">Allowed phrases override blocked phrases.</p>
+          <footer>
+            <button type="submit">Save settings</button>
+            <output role="status"></output>
+          </footer>
+        </fieldset>
+      </form>
+    </main>
+  </body>
+</html>

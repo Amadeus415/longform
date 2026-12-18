@@ -1,4 +1,5 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
+import { exportTextFile } from "../lib/native";
 import { play } from "../lib/player";
 import { ratingsToCsv, ratingsToJson, summarizeRatings } from "../lib/ratings";
 import { clearVideoRating, rateVideo, useStore } from "../lib/store";
@@ -253,10 +254,10 @@ export function InlineRatingBar({ video, judgment }: { video: Video; judgment?: 
 
 type ListFilter = "all" | "high" | "low" | "diff";
 
-function downloadFile(filename: string, content: string, mime: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
-  Object.assign(document.createElement("a"), { href: url, download: filename }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+async function downloadFile(filename: string, content: string, mime: string, label: string) {
+  const mode = await exportTextFile(filename, content, mime);
+  if (mode === "copied") toast(`Copied ${label} to clipboard`);
+  else if (mode === "downloaded") toast(`Exported ${label}`);
 }
 
 function ratingToVideo(r: VideoRating): Video {
@@ -306,8 +307,7 @@ export function RatingsInsightsSheet({
             <button
               className="btn"
               onClick={() => {
-                downloadFile(`longform-ratings-${dateTag}.csv`, ratingsToCsv(ratings), "text/csv;charset=utf-8");
-                toast("Exported ratings CSV");
+                void downloadFile(`longform-ratings-${dateTag}.csv`, ratingsToCsv(ratings), "text/csv;charset=utf-8", "ratings CSV");
               }}
             >
               CSV
@@ -315,8 +315,7 @@ export function RatingsInsightsSheet({
             <button
               className="btn"
               onClick={() => {
-                downloadFile(`longform-ratings-${dateTag}.json`, ratingsToJson(ratings), "application/json");
-                toast("Exported ratings JSON");
+                void downloadFile(`longform-ratings-${dateTag}.json`, ratingsToJson(ratings), "application/json", "ratings JSON");
               }}
             >
               JSON

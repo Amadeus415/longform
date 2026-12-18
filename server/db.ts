@@ -88,7 +88,6 @@ export function titleFingerprint(title: string): string {
 function defaultDbPath(): string {
   const configured = process.env.DATABASE_PATH?.trim();
   if (configured) return configured;
-  if (process.env.VERCEL) return ":memory:";
   if (process.env.NODE_ENV === "test" || process.env.VITEST) return ":memory:";
   return process.env.NODE_ENV === "production" ? "/data/longform.db" : "./data/longform.db";
 }
@@ -372,8 +371,16 @@ function getDb(): DatabaseSync | null {
 }
 
 export function isDbReady(): boolean {
-  if (process.env.VERCEL && !process.env.DATABASE_PATH?.trim()) return false;
   return getDb() !== null;
+}
+
+export function closeDb(): void {
+  if (db) {
+    try {
+      db.close();
+    } catch {}
+    db = undefined;
+  }
 }
 
 export function resetDbForTests(path = ":memory:"): void {

@@ -21,6 +21,7 @@ import {
   type Rules,
 } from "../lib/filter";
 import { intent } from "../lib/nav";
+import { safeHttpUrl } from "../lib/native";
 import {
   applyNewsRules,
   DEFAULT_NEWS_RULES,
@@ -866,19 +867,30 @@ function HiddenNewsSheet({ hidden, rule, onClose }: { hidden: HiddenNews[]; rule
         </div>
       )}
       <p className="group-note" style={{ margin: "0 16px 8px", color: "var(--text-2)", fontSize: 13 }}>Tap any item to open it anyway.</p>
-      {list.map(({ item, rule: itemRule, reason }) => (
-        <div key={item.id} className="compact news-compact">
-          <NewsAvatar id={item.sourceId} title={item.sourceTitle} size={34} />
-          <a href={item.url} target="_blank" rel="noopener noreferrer" style={{ minWidth: 0, flex: 1 }}>
-            <div className="t">{item.title}</div>
-            <div className="s">{item.sourceTitle} · {ago(item.published)}</div>
-            <span className="why"><Icon name="eyeOff" size={13} /> {reason}</span>
-          </a>
-          {itemRule === "hideRead" && (
-            <button className="link" style={{ fontSize: 13 }} onClick={() => markNewsUnread([item.id])}>Unread</button>
-          )}
-        </div>
-      ))}
+      {list.map(({ item, rule: itemRule, reason }) => {
+        const href = safeHttpUrl(item.url);
+        return (
+          <div key={item.id} className="compact news-compact">
+            <NewsAvatar id={item.sourceId} title={item.sourceTitle} size={34} />
+            {href ? (
+              <a href={href} target="_blank" rel="noopener noreferrer" style={{ minWidth: 0, flex: 1 }}>
+                <div className="t">{item.title}</div>
+                <div className="s">{item.sourceTitle} · {ago(item.published)}</div>
+                <span className="why"><Icon name="eyeOff" size={13} /> {reason}</span>
+              </a>
+            ) : (
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="t">{item.title}</div>
+                <div className="s">{item.sourceTitle} · {ago(item.published)}</div>
+                <span className="why"><Icon name="eyeOff" size={13} /> {reason}</span>
+              </div>
+            )}
+            {itemRule === "hideRead" && (
+              <button className="link" style={{ fontSize: 13 }} onClick={() => markNewsUnread([item.id])}>Unread</button>
+            )}
+          </div>
+        );
+      })}
     </Sheet>
   );
 }

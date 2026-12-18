@@ -38,7 +38,7 @@ Inspired by Andrej Karpathy's [HackerTube](https://hackertube.org).
 - **Every decision audited & versioned** — Preview exact before/after diffs before saving, inspect every hidden video or AI score (and play anything anyway), and roll back to any rule version in one tap.
 - **Listen or Watch** — Background audio survives a locked screen with Media Session controls; switch to embedded video at any second.
 - **Daily News Brief (zero cost)** — Calm **News** tab from Bluesky, RSS/Atom, and Hacker News with automatic multi-source event clustering.
-- **Built for 1,000s of users (single always-on node)** — Persistent SQLite feed/catalog/judgment caches with stale-while-revalidate serving, incremental `channel_subscribers` indexing, automatic pruning, optional YouTube Data API batch duration lookups (50 videos per 1 quota unit), strict global YouTube concurrency gate + bounded queue + token bucket + 12s InnerTube timeouts + stale-on-error fallback, platform-gated per-user/IP rate limits (`TRUST_PROXY`), atomic global + per-user daily Gemini budgets (`GEMINI_DAILY_BUDGET`, `GEMINI_USER_DAILY_BUDGET`) with safety-block batch isolation, and tombstone-safe optimistic-concurrency sync with indexed `PATCH /api/me/progress`. *(Designed for one persistent Node/SQLite server on Fly.io, Railway, or a VPS; serverless hosts like Vercel use in-memory SQLite and are best for personal demos.)*
+- **Built for 1,000s of users (single always-on node)** — Persistent SQLite feed/catalog/judgment caches with stale-while-revalidate serving, incremental `channel_subscribers` indexing, automatic pruning, optional YouTube Data API batch duration lookups (50 videos per 1 quota unit), strict global YouTube concurrency gate + bounded queue + token bucket + 12s InnerTube timeouts + stale-on-error fallback, platform-gated per-user/IP rate limits (`TRUST_PROXY`), atomic global + per-user daily Gemini budgets (`GEMINI_DAILY_BUDGET`, `GEMINI_USER_DAILY_BUDGET`) with safety-block batch isolation, and tombstone-safe optimistic-concurrency sync with indexed `PATCH /api/me/progress`. *(Designed for one persistent Node/SQLite server on Railway or any Docker VPS.)*
 
 ## The algorithm
 
@@ -80,7 +80,7 @@ Longform runs both in the browser (PWA) and as a native **iOS / Android app** vi
   ```
 - **Native iOS / Android app:**
   ```sh
-  VITE_API_URL="https://your-longform-server.fly.dev" npm run build:mobile
+  VITE_API_URL="https://your-longform-server.up.railway.app" npm run build:mobile
   npm run cap:ios      # opens Xcode
   npm run cap:android  # opens Android Studio
   ```

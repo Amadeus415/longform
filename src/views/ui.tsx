@@ -122,15 +122,16 @@ export function Avatar({ id, title, size = 36, ring }: { id: string; title: stri
   );
 }
 
-export function NewsAvatar({ id, title, src, size = 36 }: { id: string; title: string; src?: string; size?: number }) {
+export function NewsAvatar({ id, title, src: _src, size = 36 }: { id: string; title: string; src?: string; size?: number }) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     setFailed(false);
     setLoaded(false);
-  }, [id, src]);
+  }, [id]);
   const initials = title.replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-  const imgSrc = src || apiMediaUrl(`/api/news/avatar?id=${encodeURIComponent(id)}`);
+  // Always proxy through our SSRF-safe, sandboxed server route (keeps strict CSP and avoids leaking IP to third-party blogs).
+  const imgSrc = apiMediaUrl(`/api/news/avatar?id=${encodeURIComponent(id)}`);
   return (
     <span className="avatar" style={{ width: size, height: size }}>
       {failed ? (

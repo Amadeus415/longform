@@ -11,7 +11,6 @@ Your laptop can be completely off — you open Longform on your phone (browser, 
 1. Open [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials).
 2. Click **Create Credentials → OAuth client ID → Web application**.
 3. Under **Authorized redirect URIs**, add your deployed callback URL:
-   - Fly.io example: `https://longform-app.fly.dev/api/auth/google/callback`
    - Railway example: `https://longform-production.up.railway.app/api/auth/google/callback`
 4. Copy the **Client ID** and **Client Secret**.
 
@@ -19,45 +18,21 @@ Your laptop can be completely off — you open Longform on your phone (browser, 
 
 ---
 
-## 2. Deploy the Always-On Backend
+## 2. Deploy the Always-On Backend (Railway)
 
-Pick either **Fly.io** (great CLI, ~$0–3/mo) or **Railway** (zero-CLI GitHub deploy):
-
-### Option A: Fly.io (`fly.toml` included)
-
-```sh
-brew install flyctl
-fly auth login
-
-# Edit app = "longform-app" in fly.toml to a unique name first, then:
-fly apps create <your-app-name>
-fly volumes create longform_data --region sjc --size 1
-
-# Set secrets (generate SESSION_SECRET with: openssl rand -hex 32)
-fly secrets set \
-  PUBLIC_URL="https://<your-app-name>.fly.dev" \
-  SESSION_SECRET="$(openssl rand -hex 32)" \
-  GOOGLE_CLIENT_ID="<your-client-id>" \
-  GOOGLE_CLIENT_SECRET="<your-client-secret>" \
-  ALLOWED_EMAILS="you@gmail.com" \
-  ALLOW_PUBLIC_SIGNUP="false"
-
-fly deploy
-```
-
-### Option B: Railway (`railway.toml` included)
-
-1. Push this repo to GitHub and create a **New Project → Deploy from GitHub Repo** in [Railway](https://railway.app).
-2. Railway automatically detects `railway.toml` and builds the `Dockerfile` (with Node 24, SQLite, and `yt-dlp`).
-3. In **Settings → Networking**, generate a public domain (e.g. `https://longform.up.railway.app`).
+1. Push this repo to GitHub and create a **New Project → Deploy from GitHub Repo** in [Railway](https://railway.app) (or deploy via `npx @railway/cli up`).
+2. Railway builds the `Dockerfile` (Node 24, built-in SQLite, and `yt-dlp`).
+3. In **Settings → Networking**, generate a public domain (e.g. `https://longform-production.up.railway.app`).
 4. In **Volumes**, add a persistent volume mounted at `/data`.
 5. In **Variables**, add:
    - `PUBLIC_URL` = `https://<your-railway-domain>`
+   - `TRUST_PROXY` = `true`
    - `SESSION_SECRET` = random 64-char hex string (`openssl rand -hex 32`)
    - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`
    - `ALLOWED_EMAILS` = `you@gmail.com`
    - `ALLOW_PUBLIC_SIGNUP` = `false` (set to `true` when ready for public accounts)
    - `DATABASE_PATH` = `/data/longform.db`
+   - `GEMINI_API_KEY` = your Gemini API key (optional; powers AI-vetted Discover)
 
 ### Optional: If YouTube challenges cloud IPs in Listen mode
 
@@ -65,7 +40,7 @@ YouTube occasionally rate-limits datacenter IPs for audio extraction. If Listen 
 
 1. Export a YouTube `cookies.txt` file (Netscape format).
 2. Base64-encode it: `base64 -i cookies.txt | tr -d '\n'`
-3. Set `YTDLP_COOKIES_B64` in Fly.io secrets or Railway variables. Longform writes it securely to `/tmp` on boot and passes it to `yt-dlp`.
+3. Set `YTDLP_COOKIES_B64` in Railway variables. Longform writes it securely to `/tmp` on boot and passes it to `yt-dlp`.
 
 ---
 

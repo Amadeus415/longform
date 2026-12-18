@@ -32,7 +32,7 @@ export const STARTER_PACKS: Pack[] = [
   pack("Lectures & Science", "University courses and serious explainers", [
     ["UCBa5G_ESCn8Yd4vw5U-gIcg", "Stanford Online"],
     ["UCEBb1b_L6zDS3xTUrIALZOw", "MIT OpenCourseWare"],
-    ["UCwiykapHjd-Tj-anD2iuPAA", "Royal Institution"],
+    ["UCYeF244yNGuFefuFKqxIAXw", "The Royal Institution"],
     ["UC7_gcs09iThXybpVgjHZ_7g", "PBS Space Time"],
     ["UCHnyfMqiRRG1u-2MsSQLbXA", "Veritasium"],
     ["UCMmaBzfCCwZ2KqaBJjkj0fw", "Kings and Generals"],

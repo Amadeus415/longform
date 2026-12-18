@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: "Longform",
   webDir: "dist",
   ios: {
-    contentInset: "automatic",
+    contentInset: "never",
     allowsLinkPreview: false,
     backgroundColor: "#000000",
     limitsNavigationsToAppBoundDomains: false,

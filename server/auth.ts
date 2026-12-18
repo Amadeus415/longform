@@ -219,7 +219,14 @@ export function parseCookie(header: string | undefined, name: string): string | 
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
-    if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
+    if (part.slice(0, eq).trim() === name) {
+      const raw = part.slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
   }
   return undefined;
 }
@@ -493,10 +500,6 @@ export function extractClientIp(c: Context): string {
     const cfIp = c.req.header("cf-connecting-ip")?.trim();
     if (cfIp) return cfIp;
   }
-  if (process.env.VERCEL) {
-    const vercelIp = c.req.header("x-vercel-forwarded-for")?.split(",").pop()?.trim();
-    if (vercelIp) return vercelIp;
-  }
 
   // Only trust generic X-Forwarded-For / X-Real-IP when TRUST_PROXY=true (and use the rightmost proxy-appended IP,
   // never the spoofable leftmost client-supplied header value).
@@ -560,12 +563,104 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/native/exchange",
 ]);
 
+const NATIVE_ORIGINS = new Set([
+  "capacitor://localhost",
+  "ionic://localhost",
+  "http://localhost",
+  "https://localhost",
+]);
+
+const DEV_ORIGINS = new Set([
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
+
+export function allowedOrigin(origin: string): string | null {
+  if (!origin) return null;
+  if (NATIVE_ORIGINS.has(origin)) return origin;
+  if (process.env.NODE_ENV !== "production" && DEV_ORIGINS.has(origin)) return origin;
+  const extra = (process.env.CORS_ORIGINS ?? "")
+    .split(/[,\s]+/)
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  if (extra.includes(origin)) return origin;
+  const publicUrl = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
+  if (publicUrl && origin === publicUrl) return origin;
+  return null;
+}
+
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://www.youtube.com https://s.ytimg.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com https://cdn.bsky.app data: blob:",
+  "media-src 'self' blob:",
+  "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function isSameRequestOrigin(c: Context, origin: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  const cleanOrigin = parsed.origin;
+  if (allowedOrigin(cleanOrigin)) return true;
+
+  const host = (c.req.header("x-forwarded-host") || c.req.header("host") || "").split(",")[0].trim().toLowerCase();
+  if (host && parsed.host.toLowerCase() === host && (parsed.protocol === "https:" || parsed.protocol === "http:")) {
+    return true;
+  }
+  try {
+    if (new URL(c.req.url).origin === cleanOrigin) return true;
+  } catch {}
+  return false;
+}
+
+/** Defense-in-depth CSRF protection for cookie-authenticated mutating API calls. */
+export const requireSameOrigin: MiddlewareHandler = async (c, next) => {
+  if (!MUTATING_METHODS.has(c.req.method.toUpperCase())) return next();
+  // Bearer-authenticated native requests aren't ambiently sent by browsers (immune to CSRF).
+  if (bearerToken(c)) return next();
+
+  const origin = c.req.header("origin")?.trim();
+  if (origin) {
+    if (!isSameRequestOrigin(c, origin)) {
+      c.header("Cache-Control", "no-store");
+      return c.json({ error: "Cross-origin request blocked." }, 403);
+    }
+    return next();
+  }
+
+  const fetchSite = c.req.header("sec-fetch-site")?.trim().toLowerCase();
+  if (fetchSite === "cross-site") {
+    c.header("Cache-Control", "no-store");
+    return c.json({ error: "Cross-origin request blocked." }, 403);
+  }
+  return next();
+};
+
 export const securityHeaders: MiddlewareHandler = async (c, next) => {
   await next();
+  if (isSecureRequest(c)) {
+    c.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+  }
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  c.header("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  if (!c.res.headers.get("Content-Security-Policy")) {
+    c.header("Content-Security-Policy", APP_CSP);
+  }
   // Never let a shared CDN cache authenticated private API responses.
   if (isAuthEnabled() && c.req.path.startsWith("/api/") && !PUBLIC_API_PATHS.has(c.req.path)) {
     const existing = c.res.headers.get("Cache-Control");

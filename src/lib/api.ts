@@ -2,6 +2,8 @@ import { isNative, prefGet, prefRemove, prefSet } from "./native";
 
 const SERVER_URL_KEY = "longform.serverUrl";
 const AUTH_TOKEN_KEY = "longform.authToken";
+const PKCE_VERIFIER_KEY = "longform.oauthPkceVerifier";
+const MEDIA_TOKEN_REFRESH_MS = 6 * 60 * 60 * 1000; // refresh 24h media tokens after 6h
 
 const BUILD_DEFAULT_API = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_URL ?? "")
   .trim()
@@ -10,6 +12,7 @@ const BUILD_DEFAULT_API = ((import.meta as unknown as { env?: Record<string, str
 let serverUrl = "";
 let authToken: string | null = null;
 let mediaToken: string | null = null;
+let mediaTokenFetchedAt = 0;
 let initialized = false;
 
 const unauthorizedListeners = new Set<() => void>();
@@ -19,7 +22,7 @@ export function onUnauthorized(listener: () => void): () => void {
   return () => unauthorizedListeners.delete(listener);
 }
 
-/** Normalize user-entered server URLs (e.g., "longform.fly.dev" -> "https://longform.fly.dev"). */
+/** Normalize user-entered server URLs (e.g., "longform.up.railway.app" -> "https://longform.up.railway.app"). */
 export function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
@@ -64,13 +67,57 @@ export async function setAuthTokens(tokens: { token?: string | null; mediaToken?
   }
   if (tokens.mediaToken !== undefined) {
     mediaToken = tokens.mediaToken;
+    mediaTokenFetchedAt = tokens.mediaToken ? Date.now() : 0;
   }
 }
 
 export async function clearAuthTokens(): Promise<void> {
   authToken = null;
   mediaToken = null;
+  mediaTokenFetchedAt = 0;
   await prefRemove(AUTH_TOKEN_KEY);
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Generate and persist an RFC 8252 PKCE verifier/challenge pair for native OAuth. */
+export async function createNativePkce(): Promise<{ challenge: string } | null> {
+  if (typeof crypto === "undefined" || !crypto.getRandomValues || !crypto.subtle) return null;
+  try {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    const verifier = toBase64Url(bytes);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+    const challenge = toBase64Url(new Uint8Array(digest));
+    await prefSet(PKCE_VERIFIER_KEY, verifier);
+    return { challenge };
+  } catch {
+    return null;
+  }
+}
+
+export async function consumeNativePkceVerifier(): Promise<string | null> {
+  const verifier = await prefGet(PKCE_VERIFIER_KEY);
+  if (verifier) await prefRemove(PKCE_VERIFIER_KEY);
+  return verifier;
+}
+
+/** Refresh the short-lived media token on native devices if the app stayed suspended in the background. */
+export async function refreshMediaTokenIfStale(force = false): Promise<void> {
+  if (!isNative() || !authToken) return;
+  if (!force && mediaToken && Date.now() - mediaTokenFetchedAt < MEDIA_TOKEN_REFRESH_MS) return;
+  try {
+    const res = await apiFetch("/api/auth/status", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = (await res.json()) as { mediaToken?: string };
+    if (typeof data.mediaToken === "string") {
+      await setAuthTokens({ mediaToken: data.mediaToken });
+    }
+  } catch {}
 }
 
 export function hasAuthToken(): boolean {

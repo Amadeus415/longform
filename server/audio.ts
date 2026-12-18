@@ -145,7 +145,7 @@ function resolve(id: string): Promise<Stream> {
     const size = Number(info.filesize ?? new URL(url).searchParams.get("clen"));
     if (!url || !size) throw new Error("No audio stream found");
     const wait = Number(info.available_at ?? 0) * 1000 - Date.now();
-    if (wait > 0) await new Promise((done) => setTimeout(done, wait + 300));
+    if (wait > 0) await new Promise((done) => setTimeout(done, Math.min(wait + 300, 10_000)));
     const types: Record<string, string> = { m4a: "audio/mp4", mp4: "audio/mp4", webm: "audio/webm", mp3: "audio/mpeg", ogg: "audio/ogg" };
     return { url, size, type: types[info.ext] ?? "application/octet-stream" };
   }, { namespace: "audio", staleOnError: false, negativeTtlMs: 15_000 });
@@ -235,7 +235,8 @@ function parseRange(header: string | null, size: number): [number, number] | nul
 }
 
 function fetchChunk(url: string, start: number, end: number, signal: AbortSignal): Promise<Response> {
-  return fetch(`${url}&range=${start}-${end}`, { signal });
+  const sep = url.includes("?") ? "&" : "?";
+  return fetch(`${url}${sep}range=${start}-${end}`, { signal });
 }
 
 /** Stream bytes start..end to the client, fetching one upstream chunk at a time. */

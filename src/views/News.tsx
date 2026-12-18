@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { EventCluster } from "../lib/brief";
 import { contains } from "../lib/filter";
 import { navigate } from "../lib/nav";
-import { openExternalUrl } from "../lib/native";
+import { openExternalUrl, safeHttpUrl } from "../lib/native";
 import { refreshNews, useNewsStatus } from "../lib/newsFeed";
 import { NEWS_STARTER_PACKS } from "../lib/newsStarter";
 import { addNewsSources, markNewsRead, markNewsUnread, removeNewsSource, useStore } from "../lib/store";
@@ -131,6 +131,15 @@ export function News() {
         >
           <span className="v">v{latest.v}</span>
           <span className="n">{hidden.length} hidden</span>
+        </button>
+        <button
+          className={`icon-btn refresh-btn${status.pending > 0 ? " spinning" : ""}`}
+          onClick={() => refreshNews(true)}
+          disabled={status.pending > 0}
+          aria-label="Refresh news brief"
+          title="Refresh news brief"
+        >
+          <Icon name="refresh" size={20} />
         </button>
         <button className="icon-btn" onClick={() => setSearching(true)} aria-label="Search">
           <Icon name="search" />
@@ -460,12 +469,14 @@ function ReaderSheet({
         )}
 
         <div className="reader-actions">
-          <a className="btn accent" href={item.url} target="_blank" rel="noopener noreferrer" onClick={() => !isRead && markNewsRead([item.id])}>
-            <Icon name="external" size={16} />
-            {item.domain ? `Read on ${item.domain}` : "Open original"}
-          </a>
-          {item.discussionUrl && (
-            <a className="btn" href={item.discussionUrl} target="_blank" rel="noopener noreferrer">
+          {safeHttpUrl(item.url) && (
+            <a className="btn accent" href={safeHttpUrl(item.url)!} target="_blank" rel="noopener noreferrer" onClick={() => !isRead && markNewsRead([item.id])}>
+              <Icon name="external" size={16} />
+              {item.domain ? `Read on ${item.domain}` : "Open original"}
+            </a>
+          )}
+          {safeHttpUrl(item.discussionUrl) && (
+            <a className="btn" href={safeHttpUrl(item.discussionUrl)!} target="_blank" rel="noopener noreferrer">
               {item.sourceKind === "hn" ? "HN thread" : "Original post"}
             </a>
           )}
@@ -623,11 +634,11 @@ function NewsOnboarding() {
 }
 
 function UpdatedAt({ feeds }: { feeds: Record<string, { fetchedAt: number }> }) {
-  const times = Object.values(feeds).map((f) => f.fetchedAt);
+  const times = Object.values(feeds).map((f) => f.fetchedAt).filter((t) => Number.isFinite(t) && t > 0);
   if (!times.length) return null;
   return (
     <>
-      Updated {ago(new Date(Math.min(...times)).toISOString()).toLowerCase()} ·{" "}
+      Updated {ago(new Date(Math.max(...times)).toISOString()).toLowerCase()} ·{" "}
       <button className="link" onClick={() => refreshNews(true)}>Refresh</button>
     </>
   );

@@ -1,8 +1,9 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { XMLParser } from "fast-xml-parser";
 import type { NewsItem, NewsSourceFeed, NewsSourceHit, NewsSourceKind } from "../src/lib/types.ts";
-import { cached, remember } from "./cache.ts";
+import { cached, peekCached, remember } from "./cache.ts";
 
 const FEED_TTL = 15 * 60_000;
 const AVATAR_TTL = 24 * 60 * 60_000;
@@ -116,7 +117,7 @@ async function pinnedHttpGet(
       port: url.port ? Number(url.port) : isHttps ? 443 : 80,
       path: `${url.pathname}${url.search}`,
       method: "GET",
-      headers: { "User-Agent": UA, Host: url.host, ...headers },
+      headers: { "User-Agent": UA, "Accept-Encoding": "gzip, deflate, br", Host: url.host, ...headers },
       timeout: FETCH_TIMEOUT,
       ...(isHttps ? { servername: url.hostname } : {}),
       lookup: ((_hostname: string, lookupOpts: unknown, cb: (...args: unknown[]) => void) => {
@@ -140,21 +141,48 @@ async function pinnedHttpGet(
           reject(new Error("Response too large"));
           return;
         }
+        const encoding = String(res.headers["content-encoding"] ?? "").toLowerCase().trim();
+        let stream: NodeJS.ReadableStream = res;
+        if (encoding === "gzip") {
+          const gunzip = createGunzip();
+          res.pipe(gunzip);
+          stream = gunzip;
+        } else if (encoding === "deflate") {
+          const inflate = createInflate();
+          res.pipe(inflate);
+          stream = inflate;
+        } else if (encoding === "br") {
+          const brotli = createBrotliDecompress();
+          res.pipe(brotli);
+          stream = brotli;
+        }
         const chunks: Buffer[] = [];
         let received = 0;
-        res.on("data", (chunk: Buffer) => {
+        let settled = false;
+        const fail = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          res.destroy();
+          if (stream !== res && "destroy" in stream && typeof (stream as { destroy?: () => void }).destroy === "function") {
+            (stream as { destroy: () => void }).destroy();
+          }
+          reject(err);
+        };
+        stream.on("data", (chunk: Buffer) => {
           received += chunk.byteLength;
           if (received > maxBytes) {
-            res.destroy();
-            reject(new Error("Response too large"));
+            fail(new Error("Response too large"));
             return;
           }
           chunks.push(chunk);
         });
-        res.on("end", () => {
+        stream.on("end", () => {
+          if (settled) return;
+          settled = true;
           resolve({ bytes: new Uint8Array(Buffer.concat(chunks)), contentType, status, location });
         });
-        res.on("error", reject);
+        res.on("error", fail);
+        if (stream !== res) stream.on("error", fail);
       },
     );
     req.on("timeout", () => {
@@ -565,23 +593,39 @@ export function getNewsAvatarImage(sourceId: string): Promise<{ bytes: ArrayBuff
   const parsed = parseSourceId(sourceId);
   if (!parsed) return Promise.resolve(null);
   return cached(`news-avatar-bytes:${sourceId}`, AVATAR_TTL, async () => {
-    let url: string | null = null;
-    if (parsed.kind === "bsky") {
+    const cachedAvatar = peekCached<string>(`news-avatar:${sourceId}`)?.value ?? null;
+    const candidates: string[] = [];
+    if (cachedAvatar && isSafeHttpUrl(cachedAvatar)) candidates.push(cachedAvatar);
+
+    if (parsed.kind === "bsky" && !candidates.length) {
       const profile = await resolveBlueskyProfile(parsed.ref).catch(() => null);
-      url = profile?.avatar ?? null;
+      if (profile?.avatar && isSafeHttpUrl(profile.avatar)) candidates.push(profile.avatar);
     } else if (parsed.kind === "hn") {
-      url = "https://news.ycombinator.com/y18.svg";
-    } else {
+      candidates.push("https://news.ycombinator.com/y18.svg");
+    } else if (parsed.kind === "rss") {
       const domain = domainOf(parsed.ref);
-      if (domain) url = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`;
+      if (domain) {
+        candidates.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`);
+        const root = domain.replace(/^(?:feeds|rss|blog|newsletter)\./i, "");
+        if (root && root !== domain) {
+          candidates.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(root)}&sz=128`);
+        }
+      }
     }
-    if (!url || !isSafeHttpUrl(url)) return null;
-    const res = await safeFetch(url, { Accept: "image/*" }, MAX_AVATAR_BYTES);
-    const mediaType = res.contentType.split(";")[0].trim().toLowerCase();
-    if (!res.ok || !mediaType.startsWith("image/")) return null;
-    const buf = new ArrayBuffer(res.bytes.byteLength);
-    new Uint8Array(buf).set(res.bytes);
-    return { bytes: buf, type: mediaType };
+
+    for (const url of candidates) {
+      try {
+        const res = await safeFetch(url, { Accept: "image/*" }, MAX_AVATAR_BYTES);
+        const mediaType = res.contentType.split(";")[0].trim().toLowerCase();
+        if (!res.ok || !mediaType.startsWith("image/")) continue;
+        const buf = new ArrayBuffer(res.bytes.byteLength);
+        new Uint8Array(buf).set(res.bytes);
+        return { bytes: buf, type: mediaType };
+      } catch {
+        // Fall through to next candidate (e.g. favicon fallback if feed image fails).
+      }
+    }
+    return null;
   });
 }
 

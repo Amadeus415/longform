@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { audioResponse, warmAudio } from "./audio.ts";
 import {
+  allowedOrigin,
   checkLoginRateLimit,
   clearSessionCookie,
   createMediaToken,
@@ -17,6 +18,7 @@ import {
   loginRateKey,
   recordFailedLogin,
   requireAuth,
+  requireSameOrigin,
   resetLoginRateLimit,
   securityHeaders,
   setSessionCookie,
@@ -42,35 +44,13 @@ import { canSaveUserYoutubeCookie, getDiscoverCookieStatus, getDiscoverFeed, nor
 import { geminiModel, getJudgeStatus, judgeVideos, type JudgeCandidate } from "./judge.ts";
 import { findNewsSources, getNewsAvatarImage, getNewsSourceFeed, parseSourceId } from "./news.ts";
 import { checkRateLimit } from "./ratelimit.ts";
-import { findChannels, getAvatarImage, getChannelFeed, isChannelId, isVideoId } from "./youtube.ts";
+import { fetchAuthoritativeVideo, findChannels, getAvatarImage, getChannelFeed, isChannelId, isVideoId } from "./youtube.ts";
 import { CANONICAL_RUBRIC_VERSION, isDefaultPrompt, judgmentKey } from "../src/lib/filter.ts";
 import { sanitizeRatingsMap } from "../src/lib/ratings.ts";
 import type { ChannelFeed, LlmJudgment, SyncTombstones } from "../src/lib/types.ts";
 
-// The API routes, shared by the always-on Docker/Node server (index.ts) and the Vercel fallback (api/index.ts).
+// The API routes served by the always-on Node/SQLite server (index.ts).
 export const app = new Hono();
-
-const DEFAULT_NATIVE_ORIGINS = new Set([
-  "capacitor://localhost",
-  "ionic://localhost",
-  "http://localhost",
-  "https://localhost",
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-]);
-
-function allowedOrigin(origin: string): string | null {
-  if (!origin) return null;
-  if (DEFAULT_NATIVE_ORIGINS.has(origin)) return origin;
-  const extra = (process.env.CORS_ORIGINS ?? "")
-    .split(/[,\s]+/)
-    .map((o) => o.trim())
-    .filter(Boolean);
-  if (extra.includes(origin)) return origin;
-  const publicUrl = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
-  if (publicUrl && origin === publicUrl) return origin;
-  return null;
-}
 
 app.use(
   "/api/*",
@@ -98,6 +78,7 @@ app.use("/api/*", (c, next) => {
   return defaultApiBodyLimit(c, next);
 });
 
+app.use("/api/*", requireSameOrigin);
 app.use("/api/*", requireAuth);
 
 function activeUserId(c: Context): string {
@@ -547,10 +528,37 @@ app.get("/api/channels/find", async (c) => {
   const limited = enforceRateLimit(c, "channels-find", 30, 15 * 60_000);
   if (limited) return limited;
   try {
-    return c.json(await findChannels(c.req.query("q") ?? "", activeUserId(c)));
+    const q = (c.req.query("q") ?? "").slice(0, 200);
+    return c.json(await findChannels(q, activeUserId(c)));
   } catch (error) {
     console.error(`[find] ${(error as Error).message}`);
     return c.json({ error: "Search failed" }, 502);
+  }
+});
+
+/** Look up any single YouTube video by ID so pasted YouTube links play distraction-free inside Longform. */
+app.get("/api/video/:id", async (c) => {
+  const limited = enforceRateLimit(c, "video-lookup", 30, 15 * 60_000);
+  if (limited) return limited;
+  const id = c.req.param("id");
+  if (!isVideoId(id)) return c.json({ error: "Not a valid YouTube video ID" }, 400);
+  try {
+    const video = await fetchAuthoritativeVideo(id);
+    if (!video) return c.json({ error: "Video not found" }, 404);
+    c.header("Cache-Control", isAuthEnabled() ? "private, max-age=300" : "public, max-age=300");
+    return c.json({
+      id: video.id,
+      title: video.title,
+      channelId: video.channelId,
+      channel: video.channel || "YouTube",
+      published: video.published || "",
+      seconds: video.seconds,
+      ...(video.description ? { description: video.description } : {}),
+      ...(video.chapterPairs?.length ? { chapters: video.chapterPairs } : {}),
+    });
+  } catch (error) {
+    console.error(`[video] ${id}: ${(error as Error).message}`);
+    return c.json({ error: "Could not load video details" }, 502);
   }
 });
 
@@ -713,7 +721,8 @@ app.get("/api/news/find", async (c) => {
   const limited = enforceRateLimit(c, "news-find", 30, 15 * 60_000);
   if (limited) return limited;
   try {
-    return c.json(await findNewsSources(c.req.query("q") ?? ""));
+    const q = (c.req.query("q") ?? "").slice(0, 200);
+    return c.json(await findNewsSources(q));
   } catch (error) {
     console.error(`[news-find] ${(error as Error).message}`);
     return c.json({ error: "Search failed" }, 502);

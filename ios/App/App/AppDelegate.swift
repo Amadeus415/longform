@@ -10,17 +10,38 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Configure spoken-audio playback session so Listen mode survives screen lock,
         // ignores the hardware silent switch, and supports AirPlay & Bluetooth controls.
-        configureBackgroundAudio()
+        Self.configureBackgroundAudio()
+        observeAudioInterruptions()
         return true
     }
 
-    private func configureBackgroundAudio() {
+    static func configureBackgroundAudio() {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .spokenAudio, options: [.allowAirPlay, .allowBluetoothA2DP])
             try session.setActive(true)
         } catch {
             print("[Longform] AVAudioSession configuration failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func observeAudioInterruptions() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioInterruption(_:)),
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance()
+        )
+    }
+
+    @objc private func handleAudioInterruption(_ notification: Notification) {
+        guard let info = notification.userInfo,
+              let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
+            return
+        }
+        if type == .ended {
+            Self.configureBackgroundAudio()
         }
     }
 
@@ -34,7 +55,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        configureBackgroundAudio()
+        Self.configureBackgroundAudio()
     }
 
     func applicationWillTerminate(_ application: UIApplication) {

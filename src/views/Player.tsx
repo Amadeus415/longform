@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { clock, lookupJudgment } from "../lib/filter";
-import { openExternalUrl } from "../lib/native";
+import { openExternalUrl, syncStatusBar } from "../lib/native";
 import {
   RATES, attachEmbed, close as stop, embedFailed, embedStateChanged, embedTick, expand, getPlayer, minimize, play, seek, setMode, setRate, skip, toggle,
   usePlayer,
@@ -27,13 +27,14 @@ export function MiniPlayer() {
           <span className="media"><Frame id={p.video.id} size="small" /></span>
           <span style={{ minWidth: 0 }}>
             <div className="t">{p.video.title}</div>
-            <div className="s">{p.error ? "Audio unavailable. Open to watch instead." : p.video.channel}</div>
+            <div className="s">{p.error ? "Audio unavailable · Tap to watch" : p.video.channel}</div>
           </span>
         </button>
         <button className="icon-btn" onClick={toggle} aria-label={p.playing ? "Pause" : "Play"}>
           {p.loading && !p.playing ? <span className="spinner" style={{ width: 22, height: 22, borderColor: "var(--line)", borderTopColor: "var(--text)" }} /> : <Icon name={p.playing ? "pause" : "play"} size={28} />}
         </button>
         <button className="icon-btn" onClick={() => skip(30)} aria-label="Forward 30 seconds"><Icon name="forward" size={26} label="30" /></button>
+        <button className="icon-btn mini-close" onClick={stop} aria-label="Close player"><Icon name="close" size={18} /></button>
       </div>
       <div className="bar"><span style={{ width: `${pct}%` }} /></div>
     </div>
@@ -43,6 +44,7 @@ export function MiniPlayer() {
 export function PlayerSheet() {
   const p = usePlayer();
   const rate = useStore((s) => s.settings.rate);
+  const theme = useStore((s) => s.settings.theme);
   const history = useStore((s) => s.history);
   const judgments = useStore((s) => s.judgments);
   const ratings = useStore((s) => s.ratings);
@@ -55,13 +57,35 @@ export function PlayerSheet() {
     if (!p.expanded) return;
     setClosing(false);
     document.documentElement.classList.add("sheet-open", "player-open");
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    syncStatusBar("dark");
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        close();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      if (e.key === " " || e.key === "k" || e.key === "K") {
+        e.preventDefault();
+        toggle();
+      } else if (e.key === "ArrowLeft" || e.key === "j" || e.key === "J") {
+        e.preventDefault();
+        skip(-15);
+      } else if (e.key === "ArrowRight" || e.key === "l" || e.key === "L") {
+        e.preventDefault();
+        skip(30);
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => {
       document.documentElement.classList.remove("sheet-open", "player-open");
+      syncStatusBar(theme);
       window.removeEventListener("keydown", onKey);
     };
-  }, [p.expanded]);
+  }, [p.expanded, theme]);
 
   if (!p.video || !p.expanded) return null;
   const video = p.video;
@@ -127,6 +151,7 @@ export function PlayerSheet() {
           run: () => openRatingSheet(video, judgment),
         },
         { icon: "done", label: "Mark as finished", run: done },
+        { icon: "close", label: "Stop & close player", run: stop },
         { icon: "external", label: "Open in YouTube", run: () => openExternalUrl(`https://www.youtube.com/watch?v=${video.id}&t=${Math.floor(p.time)}s`) },
       ],
     });
@@ -157,7 +182,16 @@ export function PlayerSheet() {
             <Avatar id={video.channelId} title={video.channel} size={24} />
             <span>{video.channel}{video.published ? ` · ${ago(video.published)}` : ""}</span>
           </div>
-          {p.error && <p className="np-error">{p.error}</p>}
+          {p.error && (
+            <div className="np-error" role="status">
+              <span>{p.error}</span>
+              {!watching && (
+                <button type="button" className="np-error-btn" onClick={() => setMode("watch", false)}>
+                  Watch video
+                </button>
+              )}
+            </div>
+          )}
 
           {!watching && (
             <>

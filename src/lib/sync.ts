@@ -457,6 +457,11 @@ export async function pushStateNow(): Promise<void> {
   if (!active) return;
   clearTimeout(pushTimer);
   pushTimer = undefined;
+  // Wait for any in-flight pullAndSync so we push with the freshest revision and avoid unnecessary 409s.
+  if (inflight) {
+    await inflight.catch(() => {});
+    if (!active) return;
+  }
   setStatus({ state: "syncing", error: null });
   try {
     await uploadSnapshot(getSyncedSnapshot());

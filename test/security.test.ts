@@ -5,6 +5,7 @@ import {
   createMediaToken,
   createSessionToken,
   isAllowedEmail,
+  parseCookie,
   readMediaToken,
   readSessionToken,
   recordFailedLogin,
@@ -14,6 +15,8 @@ import {
 } from "../server/auth";
 import { createNativeAuthCode, resetDbForTests, upsertUser } from "../server/db";
 import { isPublicIp, isSafeHttpUrl } from "../server/news";
+import { safeHttpUrl } from "../src/lib/native";
+import { STARTER_PACKS } from "../src/lib/starter";
 
 const ENV_KEYS = [
   "APP_PASSWORD",
@@ -207,6 +210,88 @@ describe("auth & session tokens", () => {
     });
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe("capacitor://localhost");
+  });
+
+  it("emits CSP, HSTS (on HTTPS), and COOP security headers directly from the Node server", async () => {
+    const res = await app.request("https://longform-production.up.railway.app/api/health");
+    expect(res.status).toBe(200);
+    const csp = res.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("https://yt3.googleusercontent.com");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("form-action 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(res.headers.get("strict-transport-security")).toContain("max-age=63072000");
+    expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin-allow-popups");
+  });
+
+  it("blocks cross-origin CSRF mutations on cookie-authenticated endpoints while allowing same-origin and Bearer requests", async () => {
+    process.env.GOOGLE_CLIENT_ID = "client-123";
+    process.env.GOOGLE_CLIENT_SECRET = "secret-xyz";
+    process.env.ALLOWED_EMAILS = "owner@example.com";
+    process.env.SESSION_SECRET = "csrf-test-secret";
+    process.env.PUBLIC_URL = "https://longform-production.up.railway.app";
+
+    const token = createSessionToken(Math.floor(Date.now() / 1000), "owner@example.com", { uid: "google:owner", role: "owner" });
+
+    const crossOriginPost = await app.request("https://longform-production.up.railway.app/api/auth/logout", {
+      method: "POST",
+      headers: {
+        Cookie: `longform_session=${encodeURIComponent(token)}`,
+        Origin: "https://evil.example",
+      },
+    });
+    expect(crossOriginPost.status).toBe(403);
+
+    const crossSiteFetch = await app.request("https://longform-production.up.railway.app/api/auth/logout", {
+      method: "POST",
+      headers: {
+        Cookie: `longform_session=${encodeURIComponent(token)}`,
+        "Sec-Fetch-Site": "cross-site",
+      },
+    });
+    expect(crossSiteFetch.status).toBe(403);
+
+    const sameOriginPost = await app.request("https://longform-production.up.railway.app/api/auth/logout", {
+      method: "POST",
+      headers: {
+        Cookie: `longform_session=${encodeURIComponent(token)}`,
+        Origin: "https://longform-production.up.railway.app",
+      },
+    });
+    expect(sameOriginPost.status).toBe(200);
+  });
+
+  it("handles malformed percent-encoded cookies without crashing and validates /api/video/:id", async () => {
+    expect(parseCookie("longform_session=%E0%A4%A", "longform_session")).toBe("%E0%A4%A");
+    const statusRes = await app.request("/api/auth/status", {
+      headers: { Cookie: "longform_session=%E0%A4%A" },
+    });
+    expect(statusRes.status).toBe(200);
+
+    const badVideo = await app.request("/api/video/not-valid-id");
+    expect(badVideo.status).toBe(400);
+
+    process.env.APP_PASSWORD = "secret";
+    const unauthVideo = await app.request("/api/video/aircAruvnKk");
+    expect(unauthVideo.status).toBe(401);
+  });
+});
+
+describe("URL sanitization & starter pack sanity", () => {
+  it("only allows http(s) URLs in client external link helper and has valid starter channel IDs", () => {
+    expect(safeHttpUrl("https://example.com/article")).toBe("https://example.com/article");
+    expect(safeHttpUrl("http://example.com/feed")).toBe("http://example.com/feed");
+    expect(safeHttpUrl("javascript:alert(1)")).toBeNull();
+    expect(safeHttpUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(safeHttpUrl("")).toBeNull();
+
+    const channels = STARTER_PACKS.flatMap((p) => p.channels);
+    expect(channels.length).toBeGreaterThan(20);
+    for (const c of channels) {
+      expect(c.id).toMatch(/^UC[\w-]{22}$/);
+    }
+    expect(channels.find((c) => c.title.includes("Royal Institution"))?.id).toBe("UCYeF244yNGuFefuFKqxIAXw");
   });
 });
 

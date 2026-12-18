@@ -115,11 +115,20 @@ export function Feed() {
           <span className="brand-word">Longform</span>
         </a>
         <button className="search-box" onClick={() => setSearching(true)}>
-          <Icon name="search" size={18} /> Search your videos and channels
+          <Icon name="search" size={18} /> Search videos, channels, or paste a YouTube link
         </button>
         <button className="rule-pill press" onClick={() => navigate("algorithm")} aria-label={`Algorithm version ${latest.v}, ${hidden.length} videos hidden`}>
           <span className="v">v{latest.v}</span>
           <span className="n">{discoverStatus.judging ? "Judging…" : `${hidden.length} hidden`}</span>
+        </button>
+        <button
+          className={`icon-btn refresh-btn${status.pending > 0 ? " spinning" : ""}`}
+          onClick={refreshFollowing}
+          disabled={status.pending > 0}
+          aria-label="Refresh followed channels"
+          title="Refresh followed channels"
+        >
+          <Icon name="refresh" size={20} />
         </button>
         <button className="icon-btn" onClick={() => setSearching(true)} aria-label="Search">
           <Icon name="search" />
@@ -408,11 +417,11 @@ function clockLong(seconds: number): string {
 }
 
 function UpdatedAt({ feeds, onRefresh }: { feeds: Record<string, { fetchedAt: number }>; onRefresh: () => void }) {
-  const times = Object.values(feeds).map((f) => f.fetchedAt);
+  const times = Object.values(feeds).map((f) => f.fetchedAt).filter((t) => Number.isFinite(t) && t > 0);
   if (!times.length) return null;
   return (
     <>
-      Updated {ago(new Date(Math.min(...times)).toISOString()).toLowerCase()} ·{" "}
+      Updated {ago(new Date(Math.max(...times)).toISOString()).toLowerCase()} ·{" "}
       <button className="link" onClick={onRefresh}>Refresh</button>
     </>
   );

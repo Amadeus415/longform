@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Longform for YouTube",
+  "version": "0.1.0",
+  "description": "Hide Shorts and filter video titles on YouTube with rules you control.",
+  "permissions": ["storage"],
+  "action": {
+    "default_title": "Longform settings",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*", "https://youtube.com/*"],
+      "css": ["content.css"],
+      "js": ["settings.js", "content.js"],
+      "run_at": "document_end"
+    }
+  ]
+}

@@ -127,7 +127,7 @@ async function crawlTick(): Promise<void> {
 }
 
 export function startBackgroundCrawler(): void {
-  if (crawlerTimer || process.env.VERCEL || process.env.VITEST || process.env.NODE_ENV === "test") return;
+  if (crawlerTimer || process.env.VITEST || process.env.NODE_ENV === "test") return;
   crawlerTimer = setInterval(() => {
     crawlTick().catch(() => {});
   }, CRAWL_INTERVAL_MS);

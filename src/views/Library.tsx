@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useDiscoverStatus } from "../lib/discover";
 import { refreshFeeds } from "../lib/feed";
 import { navigate } from "../lib/nav";
-import { isNative, openExternalUrl } from "../lib/native";
+import { exportTextFile, isNative, openExternalUrl } from "../lib/native";
 import { refreshNews } from "../lib/newsFeed";
 import { play } from "../lib/player";
 import { summarizeRatings } from "../lib/ratings";
@@ -201,10 +201,10 @@ export function Library({
           </button>
           <button
             className="row with-icon"
-            onClick={() => {
-              const url = URL.createObjectURL(new Blob([exportData()], { type: "application/json" }));
-              Object.assign(document.createElement("a"), { href: url, download: `longform-${new Date().toISOString().slice(0, 10)}.json` }).click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            onClick={async () => {
+              const mode = await exportTextFile(`longform-${new Date().toISOString().slice(0, 10)}.json`, exportData(), "application/json");
+              if (mode === "copied") toast("Backup copied to clipboard");
+              else if (mode === "downloaded") toast("Backup exported");
             }}
           >
             <span className="lead"><Icon name="upload" /></span>
