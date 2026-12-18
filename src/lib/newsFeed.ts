@@ -4,7 +4,9 @@ import { getState, setState } from "./store";
 import type { NewsSource, NewsSourceFeed, NewsSourceHit } from "./types";
 
 const STALE_AFTER = 20 * 60_000;
-const PARALLEL = 6;
+const FOREGROUND_COOLDOWN = 5 * 60_000;
+const BATCH_CHUNK = 50;
+const PARALLEL_FALLBACK = 6;
 
 type Status = { pending: number; failed: string[] };
 let status: Status = { pending: 0, failed: [] };
@@ -20,47 +22,111 @@ export function useNewsStatus(): Status {
 }
 
 let running: Promise<void> | null = null;
+let lastCheckedAt = 0;
 
-/** Fetch every news source whose cached feed is missing or stale. Results land in the store as they arrive. */
+/**
+ * Fetch every news source whose cached feed is missing or stale in ONE batched compressed HTTP request
+ * (`/api/news/batch`), applying one atomic state update so daily brief clustering runs once instead of N times.
+ */
 export function refreshNews(force = false): Promise<void> {
   if (running) return running;
+  const now = Date.now();
   const { newsSources, newsFeeds } = getState();
-  const due = newsSources.filter((s) => force || !newsFeeds[s.id] || Date.now() - newsFeeds[s.id].fetchedAt > STALE_AFTER);
-  if (!due.length) return Promise.resolve();
+  const hasMissing = newsSources.some((s) => !newsFeeds[s.id]);
+  if (!force && !hasMissing && now - lastCheckedAt < FOREGROUND_COOLDOWN) {
+    return Promise.resolve();
+  }
 
+  const due = newsSources.filter((s) => force || !newsFeeds[s.id] || now - newsFeeds[s.id].fetchedAt > STALE_AFTER);
+  if (!due.length) {
+    lastCheckedAt = now;
+    return Promise.resolve();
+  }
+
+  lastCheckedAt = now;
   setStatus({ pending: due.length, failed: [] });
-  const queue = [...due];
+  const titleById = new Map(due.map((s) => [s.id, s.title || s.id]));
   const failed: string[] = [];
-  const worker = async () => {
-    for (let source = queue.shift(); source; source = queue.shift()) {
+
+  const chunks: typeof due[] = [];
+  for (let i = 0; i < due.length; i += BATCH_CHUNK) chunks.push(due.slice(i, i + BATCH_CHUNK));
+
+  running = (async () => {
+    for (const chunk of chunks) {
       try {
-        const res = await apiFetch(`/api/news/source?id=${encodeURIComponent(source.id)}`, force ? { cache: "reload" } : undefined);
+        const res = await apiFetch("/api/news/batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: chunk.map((s) => s.id), force }),
+        });
         if (!res.ok) throw new Error(String(res.status));
-        const feed = (await res.json()) as NewsSourceFeed;
-        setState((s) => ({
-          newsFeeds: { ...s.newsFeeds, [feed.id]: { ...feed, fetchedAt: Date.now() } },
-          newsSources: s.newsSources.map((src) =>
-            src.id === feed.id
-              ? {
-                  ...src,
-                  title: feed.title || src.title,
-                  handle: feed.handle ?? src.handle,
-                  siteUrl: feed.siteUrl ?? src.siteUrl,
-                  avatar: feed.avatar ?? src.avatar,
-                }
-              : src,
-          ),
-        }));
+        const data = (await res.json()) as { feeds: Record<string, NewsSourceFeed>; failed: string[] };
+        const received = data.feeds ?? {};
+        const receivedAt = Date.now();
+        if (Object.keys(received).length) {
+          setState((s) => {
+            const nextFeeds = { ...s.newsFeeds };
+            for (const [id, feed] of Object.entries(received)) {
+              nextFeeds[id] = { ...feed, fetchedAt: feed.fetchedAt || receivedAt };
+            }
+            const nextSources = s.newsSources.map((src) => {
+              const feed = received[src.id];
+              return feed
+                ? {
+                    ...src,
+                    title: feed.title || src.title,
+                    handle: feed.handle ?? src.handle,
+                    siteUrl: feed.siteUrl ?? src.siteUrl,
+                    avatar: feed.avatar ?? src.avatar,
+                  }
+                : src;
+            });
+            return { newsFeeds: nextFeeds, newsSources: nextSources };
+          });
+        }
+        for (const id of data.failed ?? []) {
+          failed.push(titleById.get(id) ?? id);
+        }
       } catch {
-        failed.push(source.title || source.id);
+        // Fallback to per-source requests if batch endpoint fails transiently.
+        const queue = [...chunk];
+        const collected: Record<string, NewsSourceFeed> = {};
+        const worker = async () => {
+          for (let source = queue.shift(); source; source = queue.shift()) {
+            try {
+              const res = await apiFetch(`/api/news/source?id=${encodeURIComponent(source.id)}`, force ? { cache: "reload" } : undefined);
+              if (!res.ok) throw new Error(String(res.status));
+              const feed = (await res.json()) as NewsSourceFeed;
+              collected[feed.id] = { ...feed, fetchedAt: Date.now() };
+            } catch {
+              failed.push(source.title || source.id);
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(PARALLEL_FALLBACK, chunk.length) }, worker));
+        if (Object.keys(collected).length) {
+          setState((s) => ({
+            newsFeeds: { ...s.newsFeeds, ...collected },
+            newsSources: s.newsSources.map((src) => {
+              const feed = collected[src.id];
+              return feed
+                ? {
+                    ...src,
+                    title: feed.title || src.title,
+                    handle: feed.handle ?? src.handle,
+                    siteUrl: feed.siteUrl ?? src.siteUrl,
+                    avatar: feed.avatar ?? src.avatar,
+                  }
+                : src;
+            }),
+          }));
+        }
       }
-      setStatus({ pending: status.pending - 1 });
+      setStatus({ pending: Math.max(0, status.pending - chunk.length) });
     }
-  };
-  running = Promise.all(Array.from({ length: PARALLEL }, worker)).then(() => {
     setStatus({ pending: 0, failed });
     running = null;
-  });
+  })();
   return running;
 }
 

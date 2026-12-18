@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { refreshDiscover, useDiscoverStatus } from "../lib/discover";
 import { refreshFeeds, useFeedStatus } from "../lib/feed";
 import { navigate } from "../lib/nav";
@@ -7,9 +7,11 @@ import { dayKey, useStore } from "../lib/store";
 import type { LlmJudgment, PersonalScore, Video, VideoRating } from "../lib/types";
 import { toVideo, useFeed } from "../lib/useFeed";
 import { openVideoActions } from "./actions";
+import { useHideOnScroll, usePullToRefresh } from "./hooks";
 import { openRatingSheet, scoreTone } from "./Rating";
-import { Search } from "./Search";
 import { Avatar, Frame, Icon, Segmented, ago, span } from "./ui";
+
+const Search = lazy(() => import("./Search").then((m) => ({ default: m.Search })));
 
 type SourceTab = "all" | "following" | "discover";
 type Length = "all" | "concise" | "short" | "mid" | "long";
@@ -244,7 +246,7 @@ export function Feed() {
         <Skeletons />
       ) : list.length ? (
         <ul className="feed-list">
-          {list.map((video) => (
+          {list.map((video, idx) => (
             <li key={video.id}>
               <Card
                 video={video}
@@ -254,6 +256,7 @@ export function Feed() {
                 rating={ratings[video.id]}
                 now={nowPlaying === video.id}
                 frames={frames}
+                priority={idx < 3}
               />
             </li>
           ))}
@@ -320,12 +323,16 @@ export function Feed() {
         </footer>
       )}
 
-      {searching && <Search onClose={() => setSearching(false)} />}
+      {searching && (
+        <Suspense fallback={null}>
+          <Search onClose={() => setSearching(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }
 
-function Card({
+const Card = memo(function Card({
   video,
   progress,
   judgment,
@@ -333,6 +340,7 @@ function Card({
   rating,
   now,
   frames,
+  priority,
 }: {
   video: Video;
   progress?: { t: number; d: number; done?: boolean };
@@ -341,6 +349,7 @@ function Card({
   rating?: VideoRating;
   now: boolean;
   frames: boolean;
+  priority?: boolean;
 }) {
   const fraction = progress && !progress.done ? progress.t / progress.d : 0;
   const left = fraction > 0.01 ? `${span(progress!.d - progress!.t)} left` : null;
@@ -350,7 +359,7 @@ function Card({
       {frames && (
         <button className="press" style={{ display: "block", width: "100%", textAlign: "left" }} onClick={() => play(video)} aria-label={`Play ${video.title}`}>
           <div className="media">
-            <Frame id={video.id} />
+            <Frame id={video.id} priority={priority} />
             <div className="shade" />
             {isDiscover && (
               <span className="badge discover-badge">
@@ -407,7 +416,7 @@ function Card({
       </div>
     </article>
   );
-}
+});
 
 function clockLong(seconds: number): string {
   const h = Math.floor(seconds / 3600);
@@ -444,66 +453,4 @@ function Skeletons() {
       ))}
     </ul>
   );
-}
-
-/** Slide the top bar away while scrolling down, bring it back on the way up. */
-function useHideOnScroll(): boolean {
-  const [hidden, setHidden] = useState(false);
-  useEffect(() => {
-    let last = window.scrollY;
-    const onScroll = () => {
-      const y = Math.max(0, window.scrollY);
-      const delta = y - last;
-      if (y < 44) setHidden(false);
-      else if (delta > 8) setHidden(true);
-      else if (delta < -8) setHidden(false);
-      if (Math.abs(delta) > 8) last = y;
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-  return hidden;
-}
-
-/** Pull down from the very top to refresh, like a native feed. */
-function usePullToRefresh(refresh: () => Promise<void>): { height: number; spinning: boolean } {
-  const [height, setHeight] = useState(0);
-  const [spinning, setSpinning] = useState(false);
-  const start = useRef<number | null>(null);
-  const latest = useRef(refresh);
-  latest.current = refresh;
-  useEffect(() => {
-    const onStart = (e: TouchEvent) => {
-      start.current = window.scrollY <= 0 && !document.documentElement.classList.contains("sheet-open") ? e.touches[0].clientY : null;
-    };
-    const onMove = (e: TouchEvent) => {
-      if (start.current === null) return;
-      const dy = e.touches[0].clientY - start.current;
-      setHeight(dy > 0 ? Math.min(72, dy * 0.45) : 0);
-    };
-    const onEnd = () => {
-      if (start.current === null) return;
-      start.current = null;
-      setHeight((h) => {
-        if (h >= 56) {
-          setSpinning(true);
-          latest.current().finally(() => {
-            setSpinning(false);
-            setHeight(0);
-          });
-          return 48;
-        }
-        return 0;
-      });
-    };
-    window.addEventListener("touchstart", onStart, { passive: true });
-    window.addEventListener("touchmove", onMove, { passive: true });
-    window.addEventListener("touchend", onEnd);
-    return () => {
-      window.removeEventListener("touchstart", onStart);
-      window.removeEventListener("touchmove", onMove);
-      window.removeEventListener("touchend", onEnd);
-    };
-  }, []);
-  return { height, spinning };
 }

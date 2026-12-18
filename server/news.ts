@@ -3,9 +3,11 @@ import { isIP } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { XMLParser } from "fast-xml-parser";
 import type { NewsItem, NewsSourceFeed, NewsSourceHit, NewsSourceKind } from "../src/lib/types.ts";
-import { cached, peekCached, remember } from "./cache.ts";
+import { cached, peekCached, putCached, remember } from "./cache.ts";
+import { getStoredNewsFeed, saveStoredNewsFeed } from "./db.ts";
 
 const FEED_TTL = 15 * 60_000;
+const FEED_SWR_MS = 12 * 60 * 60_000; // serve stale news feeds immediately up to 12h while refreshing in background
 const AVATAR_TTL = 24 * 60 * 60_000;
 const FETCH_TIMEOUT = 9_000;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
@@ -218,14 +220,80 @@ async function safeFetchText(url: string, headers: Record<string, string> = {}, 
   return { text: new TextDecoder().decode(res.bytes), status: res.status, ok: res.ok };
 }
 
-export function getNewsSourceFeed(sourceId: string): Promise<NewsSourceFeed> {
+const inflightNewsRevalidate = new Set<string>();
+
+async function fetchAndStoreNewsFeed(
+  sourceId: string,
+  parsed: { kind: NewsSourceKind; ref: string },
+  options?: { background?: boolean },
+): Promise<NewsSourceFeed> {
+  const feed =
+    parsed.kind === "bsky"
+      ? await fetchBlueskyFeed(sourceId, parsed.ref)
+      : parsed.kind === "hn"
+        ? await fetchHackerNewsFeed(sourceId, parsed.ref)
+        : await fetchRssFeed(sourceId, parsed.ref);
+  saveStoredNewsFeed(feed, { touchAccess: !options?.background });
+  putCached(`news:${sourceId}`, FEED_TTL, feed, "feeds");
+  return feed;
+}
+
+function triggerBackgroundNewsRefresh(sourceId: string, parsed: { kind: NewsSourceKind; ref: string }): void {
+  if (inflightNewsRevalidate.has(sourceId)) return;
+  inflightNewsRevalidate.add(sourceId);
+  fetchAndStoreNewsFeed(sourceId, parsed, { background: true })
+    .catch(() => {})
+    .finally(() => inflightNewsRevalidate.delete(sourceId));
+}
+
+export async function getNewsSourceFeed(
+  sourceId: string,
+  options?: { background?: boolean; force?: boolean },
+): Promise<NewsSourceFeed> {
   const parsed = parseSourceId(sourceId);
   if (!parsed) throw new Error("Invalid news source ID");
-  return cached(`news:${sourceId}`, FEED_TTL, async () => {
-    if (parsed.kind === "bsky") return fetchBlueskyFeed(sourceId, parsed.ref);
-    if (parsed.kind === "hn") return fetchHackerNewsFeed(sourceId, parsed.ref);
-    return fetchRssFeed(sourceId, parsed.ref);
-  });
+
+  if (options?.background || options?.force) {
+    return fetchAndStoreNewsFeed(sourceId, parsed, { background: options?.background });
+  }
+
+  const now = Date.now();
+  const mem = peekCached<NewsSourceFeed>(`news:${sourceId}`, "feeds");
+  if (mem) {
+    if (!mem.stale) return mem.value;
+    if (now - (mem.value.fetchedAt ?? 0) < FEED_SWR_MS) {
+      triggerBackgroundNewsRefresh(sourceId, parsed);
+      return mem.value;
+    }
+  }
+
+  const stored = getStoredNewsFeed(sourceId, { touchAccess: true });
+  if (stored) {
+    const age = now - stored.fetchedAt;
+    if (age < FEED_TTL) {
+      const remainingTtl = Math.max(5_000, FEED_TTL - age);
+      putCached(`news:${sourceId}`, remainingTtl, stored.feed, "feeds");
+      return stored.feed;
+    }
+    if (age < FEED_SWR_MS) {
+      triggerBackgroundNewsRefresh(sourceId, parsed);
+      return stored.feed;
+    }
+  }
+
+  return cached(
+    `news:${sourceId}`,
+    FEED_TTL,
+    async () => {
+      try {
+        return await fetchAndStoreNewsFeed(sourceId, parsed, { background: false });
+      } catch (error) {
+        if (stored) return stored.feed;
+        throw error;
+      }
+    },
+    { namespace: "feeds", staleOnError: true, negativeTtlMs: 30_000 },
+  );
 }
 
 // ---------- Bluesky (public AppView, no auth required) ----------

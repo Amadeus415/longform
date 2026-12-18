@@ -69,13 +69,24 @@ export function Icon({ name, size = 24, label, strong }: { name: IconName; size?
 
 // ---------- media ----------
 
-const FRAME_SIZES = { small: ["mq2", "mqdefault"], medium: ["hq2", "sd2", "mqdefault"], large: ["maxres2", "sd2", "hq2", "mqdefault"] };
+// sd2 (640×480, ~40KB) is sharp on mobile & desktop cards and avoids maxres2 (~108KB + frequent 404 fallback stalls).
+const FRAME_SIZES = { small: ["mq2", "mqdefault"], medium: ["hq2", "sd2", "mqdefault"], large: ["sd2", "hq2", "mqdefault"] };
 
 /**
  * A frame from the middle of the video, never the uploader's thumbnail: less clickbait, more signal.
  * Falls back through smaller frames when a video has no high-resolution one.
  */
-export function Frame({ id, size = "large", className = "" }: { id: string; size?: keyof typeof FRAME_SIZES; className?: string }) {
+export function Frame({
+  id,
+  size = "large",
+  className = "",
+  priority = false,
+}: {
+  id: string;
+  size?: keyof typeof FRAME_SIZES;
+  className?: string;
+  priority?: boolean;
+}) {
   const [step, setStep] = useState(0);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
@@ -88,7 +99,8 @@ export function Frame({ id, size = "large", className = "" }: { id: string; size
       className={`frame-img ${loaded ? "loaded" : ""} ${className}`}
       src={`https://i.ytimg.com/vi/${id}/${names[Math.min(step, names.length - 1)]}.jpg`}
       alt=""
-      loading="lazy"
+      loading={priority ? "eager" : "lazy"}
+      fetchPriority={priority ? "high" : undefined}
       decoding="async"
       onLoad={(e) => {
         // YouTube answers a missing frame with a 120×90 grey placeholder instead of an error.

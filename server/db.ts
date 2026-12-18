@@ -70,6 +70,12 @@ export type CachedChannelFeedRow = {
   subscribers: number;
 };
 
+export type CachedNewsFeedRow = {
+  sourceId: string;
+  feed: import("../src/lib/types.ts").NewsSourceFeed;
+  fetchedAt: number;
+};
+
 const JUDGMENT_TTL_MS = 30 * 24 * 60 * 60_000; // 30 days
 const MAX_STORED_PROGRESS = 1_500;
 const MAX_CATALOG_ROWS = 100_000;
@@ -149,6 +155,10 @@ function decryptCookie(stored: string): string | null {
 function initSchema(database: DatabaseSync): void {
   database.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -16000;
+    PRAGMA mmap_size = 67108864;
     PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
 
@@ -297,6 +307,15 @@ function initSchema(database: DatabaseSync): void {
       cookie TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS news_feeds (
+      source_id TEXT PRIMARY KEY,
+      feed_json TEXT NOT NULL,
+      fetched_at INTEGER NOT NULL,
+      last_accessed_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_news_feeds_fetched ON news_feeds(fetched_at);
   `);
 
   // Idempotent migrations for existing databases.
@@ -953,24 +972,31 @@ export function saveCachedJudgments(items: LlmJudgment[], titleHashes?: Readonly
        reason = excluded.reason,
        judged_at = excluded.judged_at`,
   );
-  for (const item of items) {
-    const key = `${judgmentKey(item.videoId, item.rubricHash)}:${item.model}`;
-    stmt.run(
-      key,
-      item.videoId,
-      item.rubricHash,
-      item.model,
-      titleHashes?.[item.videoId] ?? null,
-      item.score,
-      item.brainrot ? 1 : 0,
-      item.depth ?? null,
-      item.clickbait ?? null,
-      item.ragebait ?? null,
-      item.format ?? null,
-      item.category ?? null,
-      item.reason,
-      item.judgedAt,
-    );
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    for (const item of items) {
+      const key = `${judgmentKey(item.videoId, item.rubricHash)}:${item.model}`;
+      stmt.run(
+        key,
+        item.videoId,
+        item.rubricHash,
+        item.model,
+        titleHashes?.[item.videoId] ?? null,
+        item.score,
+        item.brainrot ? 1 : 0,
+        item.depth ?? null,
+        item.clickbait ?? null,
+        item.ragebait ?? null,
+        item.format ?? null,
+        item.category ?? null,
+        item.reason,
+        item.judgedAt,
+      );
+    }
+    database.exec("COMMIT");
+  } catch (err) {
+    database.exec("ROLLBACK");
+    throw err;
   }
 }
 
@@ -1022,25 +1048,32 @@ export function saveUserCachedJudgments(
        reason = excluded.reason,
        judged_at = excluded.judged_at`,
   );
-  for (const item of items) {
-    const key = `${userId}:${judgmentKey(item.videoId, item.rubricHash)}:${item.model}`;
-    stmt.run(
-      key,
-      userId,
-      item.videoId,
-      item.rubricHash,
-      item.model,
-      titleHashes?.[item.videoId] ?? null,
-      item.score,
-      item.brainrot ? 1 : 0,
-      item.depth ?? null,
-      item.clickbait ?? null,
-      item.ragebait ?? null,
-      item.format ?? null,
-      item.category ?? null,
-      item.reason,
-      item.judgedAt,
-    );
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    for (const item of items) {
+      const key = `${userId}:${judgmentKey(item.videoId, item.rubricHash)}:${item.model}`;
+      stmt.run(
+        key,
+        userId,
+        item.videoId,
+        item.rubricHash,
+        item.model,
+        titleHashes?.[item.videoId] ?? null,
+        item.score,
+        item.brainrot ? 1 : 0,
+        item.depth ?? null,
+        item.clickbait ?? null,
+        item.ragebait ?? null,
+        item.format ?? null,
+        item.category ?? null,
+        item.reason,
+        item.judgedAt,
+      );
+    }
+    database.exec("COMMIT");
+  } catch (err) {
+    database.exec("ROLLBACK");
+    throw err;
   }
 }
 
@@ -1177,6 +1210,9 @@ export function pruneOldCacheRows(now = Date.now()): void {
     database
       .prepare("DELETE FROM channel_feeds WHERE subscribers = 0 AND last_accessed_at < ?")
       .run(now - STALE_CHANNEL_PRUNE_MS);
+    database
+      .prepare("DELETE FROM news_feeds WHERE last_accessed_at < ?")
+      .run(now - STALE_CHANNEL_PRUNE_MS);
     database.prepare("DELETE FROM video_judgments WHERE judged_at < ?").run(now - JUDGMENT_TTL_MS * 2);
     database.prepare("DELETE FROM user_video_judgments WHERE judged_at < ?").run(now - JUDGMENT_TTL_MS * 2);
     const oldUsageDay = new Date(now - DAILY_USAGE_PRUNE_DAYS * 86_400_000).toISOString().slice(0, 10);
@@ -1235,23 +1271,89 @@ export function upsertCatalogVideos(videos: Video[]): void {
        source = CASE WHEN video_catalog.source = 'following' OR excluded.source = 'following' THEN 'following' ELSE COALESCE(excluded.source, video_catalog.source) END,
        updated_at = excluded.updated_at`,
   );
-  for (const v of videos) {
-    if (!v.id || !v.title) continue;
-    const chapters = v.chapters?.length ? JSON.stringify(v.chapters.map(([, title]) => title)) : null;
-    stmt.run(
-      v.id,
-      v.title.slice(0, 220),
-      titleFingerprint(v.title),
-      v.channelId || "",
-      v.channel || "",
-      v.published || "",
-      typeof v.seconds === "number" ? v.seconds : null,
-      v.description ? v.description.slice(0, 400) : null,
-      chapters,
-      v.source ?? null,
-      now,
-    );
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    for (const v of videos) {
+      if (!v.id || !v.title) continue;
+      const chapters = v.chapters?.length ? JSON.stringify(v.chapters.map(([, title]) => title)) : null;
+      stmt.run(
+        v.id,
+        v.title.slice(0, 220),
+        titleFingerprint(v.title),
+        v.channelId || "",
+        v.channel || "",
+        v.published || "",
+        typeof v.seconds === "number" ? v.seconds : null,
+        v.description ? v.description.slice(0, 400) : null,
+        chapters,
+        v.source ?? null,
+        now,
+      );
+    }
+    database.exec("COMMIT");
+  } catch (err) {
+    database.exec("ROLLBACK");
+    throw err;
   }
+}
+
+// ---------- persistent news feeds (SQLite SWR cache) ----------
+
+export function getStoredNewsFeed(
+  sourceId: string,
+  options?: { touchAccess?: boolean },
+): CachedNewsFeedRow | null {
+  const database = getDb();
+  if (!database || !sourceId) return null;
+  const row = database
+    .prepare("SELECT source_id, feed_json, fetched_at FROM news_feeds WHERE source_id = ?")
+    .get(sourceId) as { source_id: string; feed_json: string; fetched_at: number } | undefined;
+  if (!row) return null;
+  const feed = parseJson<import("../src/lib/types.ts").NewsSourceFeed | null>(row.feed_json, null);
+  if (!feed) return null;
+  if (options?.touchAccess !== false) {
+    database.prepare("UPDATE news_feeds SET last_accessed_at = ? WHERE source_id = ?").run(Date.now(), sourceId);
+  }
+  return { sourceId: row.source_id, feed, fetchedAt: row.fetched_at };
+}
+
+export function saveStoredNewsFeed(
+  feed: import("../src/lib/types.ts").NewsSourceFeed,
+  options?: { touchAccess?: boolean },
+): void {
+  const database = getDb();
+  if (!database || !feed?.id) return;
+  const now = Date.now();
+  const accessTs = options?.touchAccess === false ? 0 : now;
+  database
+    .prepare(
+      `INSERT INTO news_feeds (source_id, feed_json, fetched_at, last_accessed_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(source_id) DO UPDATE SET
+         feed_json = excluded.feed_json,
+         fetched_at = excluded.fetched_at,
+         last_accessed_at = CASE
+           WHEN excluded.last_accessed_at > 0 THEN MAX(news_feeds.last_accessed_at, excluded.last_accessed_at)
+           ELSE news_feeds.last_accessed_at
+         END`,
+    )
+    .run(feed.id, JSON.stringify(feed), feed.fetchedAt || now, accessTs);
+}
+
+export function listStaleNewsSources(olderThanMs: number, limit = 15): string[] {
+  const database = getDb();
+  if (!database) return [];
+  const cutoff = Date.now() - olderThanMs;
+  const recentCutoff = Date.now() - 14 * 24 * 60 * 60_000;
+  const rows = database
+    .prepare(
+      `SELECT source_id FROM news_feeds
+       WHERE fetched_at < ? AND last_accessed_at >= ?
+       ORDER BY fetched_at ASC
+       LIMIT ?`,
+    )
+    .all(cutoff, recentCutoff, limit) as Array<{ source_id: string }>;
+  return rows.map((r) => r.source_id);
 }
 
 export function updateCatalogTranscript(videoId: string, transcript: string, description?: string): void {

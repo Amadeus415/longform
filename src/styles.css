@@ -1339,6 +1339,8 @@ img { display: block; }
 .event-source-time { flex: none; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
 
 .news-list { list-style: none; margin: 0; padding: 0; }
+.news-list > li { content-visibility: auto; contain-intrinsic-size: auto 110px; }
+.feed-list > li { content-visibility: auto; contain-intrinsic-size: auto 310px; }
 .news-item {
   display: flex;
   align-items: flex-start;

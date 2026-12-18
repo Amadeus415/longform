@@ -1,7 +1,8 @@
 import { CANONICAL_RUBRIC_VERSION } from "../src/lib/filter.ts";
 import type { Video } from "../src/lib/types.ts";
-import { getCachedJudgments, pruneOldCacheRows, refreshChannelPopularityAndListStale } from "./db.ts";
+import { getCachedJudgments, listStaleNewsSources, pruneOldCacheRows, refreshChannelPopularityAndListStale } from "./db.ts";
 import { geminiModel, getJudgeStatus, judgeVideos } from "./judge.ts";
+import { getNewsSourceFeed } from "./news.ts";
 import { isYoutubeBackedOff } from "./ratelimit.ts";
 import { getChannelFeed } from "./youtube.ts";
 
@@ -102,6 +103,18 @@ async function crawlTick(): Promise<void> {
     if (now - lastPruneAt >= PRUNE_INTERVAL_MS) {
       lastPruneAt = now;
       pruneOldCacheRows();
+    }
+
+    // Keep recently-used news sources warm in SQLite so opening the News tab is instant.
+    const staleNews = listStaleNewsSources(STALE_CHANNEL_MS, 10);
+    if (staleNews.length) {
+      const newsQueue = [...staleNews];
+      const newsWorker = async () => {
+        for (let id = newsQueue.shift(); id; id = newsQueue.shift()) {
+          await getNewsSourceFeed(id, { background: true }).catch(() => {});
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, staleNews.length) }, newsWorker));
     }
 
     if (isYoutubeBackedOff()) return;

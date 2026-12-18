@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { audioResponse, warmAudio } from "./audio.ts";
 import {
@@ -47,10 +49,17 @@ import { checkRateLimit } from "./ratelimit.ts";
 import { fetchAuthoritativeVideo, findChannels, getAvatarImage, getChannelFeed, isChannelId, isVideoId } from "./youtube.ts";
 import { CANONICAL_RUBRIC_VERSION, isDefaultPrompt, judgmentKey } from "../src/lib/filter.ts";
 import { sanitizeRatingsMap } from "../src/lib/ratings.ts";
-import type { ChannelFeed, LlmJudgment, SyncTombstones } from "../src/lib/types.ts";
+import type { ChannelFeed, LlmJudgment, NewsSourceFeed, SyncTombstones } from "../src/lib/types.ts";
 
 // The API routes served by the always-on Node/SQLite server (index.ts).
 export const app = new Hono();
+
+const gzipCompress = compress({ threshold: 1024 });
+app.use("*", async (c, next) => {
+  // Never buffer/compress audio Range streams or pre-compressed static files.
+  if (c.req.path.startsWith("/api/audio/") || c.req.path.startsWith("/assets/")) return next();
+  return gzipCompress(c, next);
+});
 
 app.use(
   "/api/*",
@@ -488,7 +497,7 @@ app.post("/api/channels/batch", async (c) => {
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(2, ids.length || 1) }, worker));
+  await Promise.all(Array.from({ length: Math.min(6, ids.length || 1) }, worker));
 
   // Passively attach any already-cached canonical judgments ($0 LLM cost) so ratings on followed videos pair with AI scores.
   // Pass expected title hashes so A/B title-changed videos never receive stale verdicts.
@@ -510,6 +519,25 @@ app.post("/api/channels/batch", async (c) => {
   return c.json({ feeds, failed, cachedJudgments });
 });
 
+function avatarResponse(c: Context, image: { bytes: ArrayBuffer; type: string }) {
+  const etag = `W/"${createHash("sha1").update(Buffer.from(image.bytes)).digest("base64url").slice(0, 16)}"`;
+  const cacheControl = isAuthEnabled()
+    ? "private, max-age=86400, stale-while-revalidate=604800"
+    : "public, max-age=86400, stale-while-revalidate=604800";
+  if (c.req.header("if-none-match") === etag) {
+    return c.body(null, 304, {
+      ETag: etag,
+      "Cache-Control": cacheControl,
+    });
+  }
+  return c.body(image.bytes, 200, {
+    "Content-Type": image.type,
+    ETag: etag,
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cache-Control": cacheControl,
+  });
+}
+
 app.get("/api/avatar/:id", async (c) => {
   const limited = enforceRateLimit(c, "avatar", 240, 15 * 60_000);
   if (limited) return limited;
@@ -517,11 +545,7 @@ app.get("/api/avatar/:id", async (c) => {
   if (!isChannelId(id)) return c.body(null, 400);
   const image = await getAvatarImage(id).catch(() => null);
   if (!image) return c.body(null, 404);
-  return c.body(image.bytes, 200, {
-    "Content-Type": image.type,
-    "Content-Security-Policy": "default-src 'none'; sandbox",
-    "Cache-Control": isAuthEnabled() ? "private, max-age=86400" : "public, max-age=86400",
-  });
+  return avatarResponse(c, image);
 });
 
 app.get("/api/channels/find", async (c) => {
@@ -717,6 +741,36 @@ app.get("/api/news/source", async (c) => {
   }
 });
 
+/** Batched news refresh so clients fetch up to 50 Bluesky/RSS/HN sources in ONE compressed round-trip. */
+app.post("/api/news/batch", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const limited = enforceRateLimit(c, "news-batch", 20, 15 * 60_000);
+  if (limited) return limited;
+
+  const parsed = await readJsonWithCap<{ ids?: unknown[]; force?: unknown }>(c, 32 * 1024);
+  if (!parsed.ok) return parsed.res;
+
+  const ids = Array.isArray(parsed.data.ids)
+    ? [...new Set(parsed.data.ids.filter((id): id is string => typeof id === "string" && Boolean(parseSourceId(id))))].slice(0, 50)
+    : [];
+  const force = parsed.data.force === true && isOwnerCaller(c);
+
+  const feeds: Record<string, NewsSourceFeed> = {};
+  const failed: string[] = [];
+  const queue = [...ids];
+  const worker = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      try {
+        feeds[id] = await getNewsSourceFeed(id, { force });
+      } catch {
+        failed.push(id);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, ids.length || 1) }, worker));
+  return c.json({ feeds, failed });
+});
+
 app.get("/api/news/find", async (c) => {
   const limited = enforceRateLimit(c, "news-find", 30, 15 * 60_000);
   if (limited) return limited;
@@ -736,11 +790,7 @@ app.get("/api/news/avatar", async (c) => {
   if (!parseSourceId(id)) return c.body(null, 400);
   const image = await getNewsAvatarImage(id).catch(() => null);
   if (!image) return c.body(null, 404);
-  return c.body(image.bytes, 200, {
-    "Content-Type": image.type,
-    "Content-Security-Policy": "default-src 'none'; sandbox",
-    "Cache-Control": isAuthEnabled() ? "private, max-age=86400" : "public, max-age=86400",
-  });
+  return avatarResponse(c, image);
 });
 
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

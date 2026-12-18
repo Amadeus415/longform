@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   apiFetch,
   clearAuthTokens,
@@ -25,17 +25,31 @@ import { refreshNews } from "./lib/newsFeed";
 import { restore } from "./lib/player";
 import { getState, useStore } from "./lib/store";
 import { flushPendingSync, pullAndSync, startCloudSync, stopCloudSync, useSyncStatus } from "./lib/sync";
-import { Algorithm } from "./views/Algorithm";
-import { Channels } from "./views/Channels";
 import { Feed } from "./views/Feed";
-import { Library } from "./views/Library";
 import { Lock } from "./views/Lock";
-import { News } from "./views/News";
-import { NewsSources } from "./views/NewsSources";
-import { Onboarding } from "./views/Onboarding";
 import { MiniPlayer, PlayerSheet } from "./views/Player";
 import { RatingHost } from "./views/Rating";
 import { ActionHost, Icon, Toasts, type IconName } from "./views/ui";
+
+const loadNews = () => import("./views/News");
+const loadAlgorithm = () => import("./views/Algorithm");
+const loadLibrary = () => import("./views/Library");
+const loadChannels = () => import("./views/Channels");
+const loadNewsSources = () => import("./views/NewsSources");
+const loadOnboarding = () => import("./views/Onboarding");
+
+const News = lazy(() => loadNews().then((m) => ({ default: m.News })));
+const Algorithm = lazy(() => loadAlgorithm().then((m) => ({ default: m.Algorithm })));
+const Library = lazy(() => loadLibrary().then((m) => ({ default: m.Library })));
+const Channels = lazy(() => loadChannels().then((m) => ({ default: m.Channels })));
+const NewsSources = lazy(() => loadNewsSources().then((m) => ({ default: m.NewsSources })));
+const Onboarding = lazy(() => loadOnboarding().then((m) => ({ default: m.Onboarding })));
+
+const PREFETCH_BY_TAB: Partial<Record<"feed" | "news" | "algorithm" | "library", () => Promise<unknown>>> = {
+  news: loadNews,
+  algorithm: loadAlgorithm,
+  library: loadLibrary,
+};
 
 const TABS: { id: "feed" | "news" | "algorithm" | "library"; label: string; icon: IconName; active: IconName }[] = [
   { id: "feed", label: "Videos", icon: "home", active: "homeFill" },
@@ -240,7 +254,21 @@ export function App() {
       if (isActive) onForeground();
       else flushPendingSync();
     });
+    const timer = setTimeout(() => {
+      // Warm sibling tab chunks in idle time after first paint so switching tabs is instantaneous.
+      const warm = () => {
+        loadNews().catch(() => {});
+        loadAlgorithm().catch(() => {});
+        loadLibrary().catch(() => {});
+      };
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(warm, { timeout: 3000 });
+      } else {
+        warm();
+      }
+    }, 1200);
     return () => {
+      clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("pagehide", onPageHide);
       stopNativeLifecycle();
@@ -297,7 +325,9 @@ export function App() {
   if (!channelCount && !newsSourceCount && route === "feed") {
     return (
       <>
-        <Onboarding />
+        <Suspense fallback={null}>
+          <Onboarding />
+        </Suspense>
         <Toasts />
       </>
     );
@@ -324,7 +354,13 @@ export function App() {
           <span className="brand-word">Longform</span>
         </a>
         {TABS.map((t) => (
-          <button key={t.id} className={`tab${tab === t.id ? " on" : ""}`} onClick={() => navigate(t.id)} aria-current={tab === t.id ? "page" : undefined}>
+          <button
+            key={t.id}
+            className={`tab${tab === t.id ? " on" : ""}`}
+            onClick={() => navigate(t.id)}
+            onPointerEnter={() => PREFETCH_BY_TAB[t.id]?.().catch(() => {})}
+            aria-current={tab === t.id ? "page" : undefined}
+          >
             <Icon name={tab === t.id ? t.active : t.icon} strong={tab === t.id} />
             <span>{t.label}</span>
           </button>
@@ -332,29 +368,37 @@ export function App() {
       </nav>
 
       <main>
-        {route === "feed" && <Feed />}
-        {route === "news" && <News />}
-        {route === "algorithm" && <Algorithm />}
-        {route === "library" && (
-          <Library
-            authProtected={auth.protected}
-            authEmail={auth.email}
-            authName={auth.name}
-            syncEnabled={auth.syncEnabled}
-            serverUrl={auth.serverUrl}
-            onSignOut={signOut}
-            onChangeServer={isNative() ? changeServer : undefined}
-          />
-        )}
-        {route === "library/channels" && <Channels />}
-        {route === "library/sources" && <NewsSources />}
+        <Suspense fallback={null}>
+          {route === "feed" && <Feed />}
+          {route === "news" && <News />}
+          {route === "algorithm" && <Algorithm />}
+          {route === "library" && (
+            <Library
+              authProtected={auth.protected}
+              authEmail={auth.email}
+              authName={auth.name}
+              syncEnabled={auth.syncEnabled}
+              serverUrl={auth.serverUrl}
+              onSignOut={signOut}
+              onChangeServer={isNative() ? changeServer : undefined}
+            />
+          )}
+          {route === "library/channels" && <Channels />}
+          {route === "library/sources" && <NewsSources />}
+        </Suspense>
       </main>
 
       <div className="dock-fade" aria-hidden="true" />
       <MiniPlayer />
       <nav className="tabbar glass" aria-label="Sections">
         {TABS.map((t) => (
-          <button key={t.id} className={`tab${tab === t.id ? " on" : ""}`} onClick={() => navigate(t.id)} aria-current={tab === t.id ? "page" : undefined}>
+          <button
+            key={t.id}
+            className={`tab${tab === t.id ? " on" : ""}`}
+            onClick={() => navigate(t.id)}
+            onTouchStart={() => PREFETCH_BY_TAB[t.id]?.().catch(() => {})}
+            aria-current={tab === t.id ? "page" : undefined}
+          >
             <Icon name={tab === t.id ? t.active : t.icon} strong={tab === t.id} />
             <span>{t.label}</span>
           </button>

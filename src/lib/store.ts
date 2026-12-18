@@ -192,10 +192,32 @@ const localMutationListeners = new Set<(changedKeys: (keyof State)[]) => void>()
 const dirty = new Set<keyof State>();
 if (typeof localStorage !== "undefined" && !localStorage.getItem(PREFIX + "history")) dirty.add("history");
 if (typeof localStorage !== "undefined" && !localStorage.getItem(PREFIX + "newsHistory")) dirty.add("newsHistory");
-let saveTimer: ReturnType<typeof setTimeout> | undefined = dirty.size ? setTimeout(() => save(), 300) : undefined;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let saveIdleId: number | undefined;
+
+function scheduleSave() {
+  if (saveTimer !== undefined || saveIdleId !== undefined) return;
+  if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+    saveIdleId = window.requestIdleCallback(() => {
+      saveIdleId = undefined;
+      save();
+    }, { timeout: 1200 });
+  } else {
+    saveTimer = setTimeout(save, 300);
+  }
+}
+
+if (dirty.size) scheduleSave();
 
 function save() {
-  saveTimer = undefined;
+  if (saveTimer !== undefined) {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+  if (saveIdleId !== undefined && typeof window !== "undefined" && typeof window.cancelIdleCallback === "function") {
+    window.cancelIdleCallback(saveIdleId);
+    saveIdleId = undefined;
+  }
   for (const key of dirty) {
     try {
       localStorage.setItem(PREFIX + key, JSON.stringify(state[key]));
@@ -239,7 +261,7 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>),
     dirty.add(key);
     if (SYNCED_KEY_SET.has(key)) syncedKeys.push(key);
   }
-  saveTimer ??= setTimeout(save, 300);
+  scheduleSave();
   listeners.forEach((listener) => listener());
   if (syncedKeys.length && !options?.fromSync) {
     localMutationListeners.forEach((listener) => listener(syncedKeys));

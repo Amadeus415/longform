@@ -1,4 +1,8 @@
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { app } from "../server/app";
+import { clearAllCaches } from "../server/cache";
+import { resetDbForTests, saveStoredNewsFeed } from "../server/db";
 import { isSafeHttpUrl, parseSourceId, parseXmlFeed, stripHtml } from "../server/news";
 import { buildDailyBrief, canonicalizeUrl } from "../src/lib/brief";
 import { parseOpml } from "../src/lib/newsFeed";
@@ -184,5 +188,64 @@ describe("server news parsers & OPML", () => {
     expect(parseOpml(opml)).toEqual([
       { id: "rss:https://stratechery.com/feed/", kind: "rss", title: "Stratechery", siteUrl: "https://stratechery.com" },
     ]);
+  });
+
+  it("serves batched news from persistent SQLite cache in one compressed response", async () => {
+    resetDbForTests(":memory:");
+    clearAllCaches();
+    const now = Date.now();
+    const items = Array.from({ length: 15 }, (_, i) =>
+      item({
+        id: `hn:${i + 1}`,
+        sourceId: "hn:front_page",
+        sourceTitle: "Hacker News",
+        sourceKind: "hn",
+        title: `Systems engineering deep dive number ${i + 1} on zero-copy ring buffers`,
+        text: `Detailed benchmark analysis of lock-free ring buffers and io_uring throughput in story ${i + 1}.`,
+        url: `https://example.org/story-${i + 1}`,
+        published: new Date(now - i * 60_000).toISOString(),
+      }),
+    );
+    saveStoredNewsFeed({
+      id: "hn:front_page",
+      kind: "hn",
+      title: "Hacker News",
+      siteUrl: "https://news.ycombinator.com",
+      items,
+      fetchedAt: now,
+    });
+
+    const res = await app.request("/api/news/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept-Encoding": "gzip" },
+      body: JSON.stringify({ ids: ["hn:front_page", "invalid-source"] }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBe("gzip");
+    const rawGz = Buffer.from(await res.arrayBuffer());
+    const decoded = gunzipSync(rawGz).toString("utf8");
+    expect(rawGz.byteLength).toBeLessThan(decoded.length * 0.4);
+    const data = JSON.parse(decoded) as { feeds: Record<string, { items: NewsItem[] }>; failed: string[] };
+    expect(data.feeds["hn:front_page"]?.items).toHaveLength(15);
+    expect(data.failed).toEqual([]);
+  });
+
+  it("clusters 600 news items quickly via the inverted token index", () => {
+    const items = Array.from({ length: 600 }, (_, i) =>
+      item({
+        id: `perf:${i}`,
+        sourceId: `bsky:source${i % 25}.example`,
+        sourceTitle: `Source ${i % 25}`,
+        title: `Topic${i % 150} engineering milestone report alpha${i % 75} beta${i}`,
+        text: `Detailed technical summary covering architecture${i % 150} and runtime metrics gamma${i}.`,
+        url: `https://news.example.com/post-${i}`,
+        published: new Date(NOW - i * 60_000).toISOString(),
+      }),
+    );
+    const t0 = performance.now();
+    const brief = buildDailyBrief(items);
+    const elapsedMs = performance.now() - t0;
+    expect(brief.events.length + brief.insights.length).toBeGreaterThan(0);
+    expect(elapsedMs).toBeLessThan(200);
   });
 });

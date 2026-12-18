@@ -10,12 +10,12 @@
   },
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,green \"tsx watch server/index.ts\" \"vite\"",
-    "build": "vite build",
+    "build": "vite build && node scripts/build-server.mjs",
     "build:mobile": "vite build && cap sync",
     "cap:sync": "cap sync",
     "cap:ios": "cap open ios",
     "cap:android": "cap open android",
-    "start": "vite build && NODE_ENV=production tsx server/index.ts",
+    "start": "npm run build && NODE_ENV=production node dist/server.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

@@ -35,6 +35,7 @@ const STOPWORDS = new Set([
 
 type Prepared = {
   item: NewsItem;
+  publishedMs: number;
   canonicalUrl: string | null;
   tokens: Set<string>;
   entities: Set<string>;
@@ -44,22 +45,55 @@ export function buildDailyBrief(items: NewsItem[]): DailyBrief {
   const ordered = [...items].sort((a, b) => Date.parse(b.published) - Date.parse(a.published) || a.id.localeCompare(b.id));
   const prepared: Prepared[] = ordered.map((item) => ({
     item,
+    publishedMs: Date.parse(item.published),
     canonicalUrl: canonicalizeUrl(item.url),
     tokens: tokenize(`${item.title} ${item.text.slice(0, 260)}`),
     entities: extractEntities(`${item.title} ${item.text.slice(0, 220)}`),
   }));
 
-  // Single-linkage clustering with strict similarity threshold so unrelated posts never merge.
+  // Single-linkage clustering accelerated by an inverted token/URL index so unrelated items are never compared.
   const clusters: Prepared[][] = [];
+  const clustersByToken = new Map<string, number[]>();
+  const clustersByUrl = new Map<string, number[]>();
+
+  const indexEntry = (clusterIdx: number, entry: Prepared) => {
+    if (entry.canonicalUrl) {
+      let list = clustersByUrl.get(entry.canonicalUrl);
+      if (!list) clustersByUrl.set(entry.canonicalUrl, (list = []));
+      if (list[list.length - 1] !== clusterIdx) list.push(clusterIdx);
+    }
+    for (const token of entry.tokens) {
+      let list = clustersByToken.get(token);
+      if (!list) clustersByToken.set(token, (list = []));
+      if (list[list.length - 1] !== clusterIdx) list.push(clusterIdx);
+    }
+  };
+
   for (const entry of prepared) {
-    let bestCluster: Prepared[] | null = null;
+    // Collect candidate clusters sharing the canonical URL or >= 2 tokens (matches similarity() pre-condition).
+    const hitCounts = new Map<number, number>();
+    const candidates = new Set<number>();
+    if (entry.canonicalUrl) {
+      for (const idx of clustersByUrl.get(entry.canonicalUrl) ?? []) candidates.add(idx);
+    }
+    for (const token of entry.tokens) {
+      const list = clustersByToken.get(token);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const idx = list[i];
+        const next = (hitCounts.get(idx) ?? 0) + 1;
+        hitCounts.set(idx, next);
+        if (next === 2) candidates.add(idx);
+      }
+    }
+
+    let bestClusterIdx = -1;
     let bestScore = 0;
 
-    for (const cluster of clusters) {
+    for (const idx of candidates) {
+      const cluster = clusters[idx];
       // Only group stories within 36 hours of the cluster's newest post.
-      const newest = Date.parse(cluster[0].item.published);
-      const current = Date.parse(entry.item.published);
-      if (Math.abs(newest - current) > 36 * 3_600_000) continue;
+      if (Math.abs(cluster[0].publishedMs - entry.publishedMs) > 36 * 3_600_000) continue;
 
       let clusterMax = 0;
       for (const member of cluster) {
@@ -68,14 +102,17 @@ export function buildDailyBrief(items: NewsItem[]): DailyBrief {
       }
       if (clusterMax > bestScore) {
         bestScore = clusterMax;
-        bestCluster = cluster;
+        bestClusterIdx = idx;
       }
     }
 
-    if (bestCluster && bestScore >= 0.42) {
-      bestCluster.push(entry);
+    if (bestClusterIdx !== -1 && bestScore >= 0.42) {
+      clusters[bestClusterIdx].push(entry);
+      indexEntry(bestClusterIdx, entry);
     } else {
+      const newIdx = clusters.length;
       clusters.push([entry]);
+      indexEntry(newIdx, entry);
     }
   }
 

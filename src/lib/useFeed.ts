@@ -153,7 +153,15 @@ export function rankAndDiversifyDiscover(
 
 /** Everything the screens need to know about the feed, derived from the store by the two-stage filter. */
 export function useFeed(rulesOverride?: Rules) {
-  const { feeds, discover, discoverEdition, judgments, channels, blockedChannels, progress, ratings, history } = useStore();
+  const feeds = useStore((s) => s.feeds);
+  const discover = useStore((s) => s.discover);
+  const discoverEdition = useStore((s) => s.discoverEdition);
+  const judgments = useStore((s) => s.judgments);
+  const channels = useStore((s) => s.channels);
+  const blockedChannels = useStore((s) => s.blockedChannels);
+  const progress = useStore((s) => s.progress);
+  const ratings = useStore((s) => s.ratings);
+  const history = useStore((s) => s.history);
   const discoverStatus = useDiscoverStatus();
   const rules = rulesOverride ?? currentRules({ history } as never);
 
