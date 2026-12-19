@@ -625,7 +625,10 @@ img { display: block; }
   overflow: hidden;
 }
 
-.card .sub { margin-top: 4px; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .avatar-link { position: relative; flex: none; align-self: flex-start; }
+.card .avatar-link::before { content: ""; position: absolute; inset: -8px; } /* a thumb-sized target */
+.card .channel-link { padding: 6px 0; margin: -6px 0; }
+.card .sub { padding: 4px 0; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .sub .left { color: var(--accent); font-weight: 600; }
 .card.played .title { color: var(--text-2); }
 .card .sub .playing { color: var(--accent); font-weight: 600; }
@@ -1147,6 +1150,23 @@ img { display: block; }
 .compact .s { margin-top: 3px; font-size: 12px; color: var(--text-2); }
 .compact .why { margin-top: 4px; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; background: var(--surface); font-size: 12px; font-weight: 600; color: var(--text-2); }
 .compact .why.added { background: var(--accent-soft); color: var(--accent); }
+
+/* ---------- channel ---------- */
+
+.channel-head { display: flex; align-items: center; gap: 14px; padding: 8px 16px 14px; }
+.channel-head .who { flex: 1; min-width: 0; }
+.channel-head h1 { margin: 0; font: 800 22px/1.15 var(--display); letter-spacing: -0.025em; overflow-wrap: anywhere; }
+.channel-head p { margin: 4px 0 0; color: var(--text-2); font-size: 13px; }
+.episodes { list-style: none; margin: 0; padding: 0; }
+.episodes li { display: flex; align-items: flex-start; padding-right: 4px; }
+.episodes .compact { flex: 1; min-width: 0; }
+.episodes .compact .media { width: 136px; }
+.episodes .badge { right: 5px; bottom: 5px; padding: 1px 5px; font-size: 11px; }
+.episodes .t { -webkit-line-clamp: 3; }
+.episodes .played .t { color: var(--text-2); }
+.episodes .playing, .episodes .left { color: var(--accent); font-weight: 600; }
+.more-row { display: grid; justify-items: center; gap: 10px; padding: 18px 16px; text-align: center; }
+.more-row p { margin: 0; color: var(--text-2); font-size: 14px; }
 
 /* ---------- library ---------- */
 
