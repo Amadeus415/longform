@@ -187,7 +187,8 @@ img { display: block; }
 }
 
 .rule-pill .v { color: var(--accent); }
-.rule-pill .n { color: var(--text-2); font-weight: 500; }
+.rule-pill .n { color: var(--text-2); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.topbar .rule-pill { min-width: 0; } /* the pill gives way first on the narrowest phones */
 
 .icon-btn {
   display: inline-grid;
@@ -1238,6 +1239,10 @@ img { display: block; }
 .pack-meta { grid-column: 1 / -1; font-size: 12.5px; color: var(--text-2); line-height: 1.4; }
 .news-onboarding { padding-bottom: 32px; }
 .news-onboard-cta { display: grid; gap: 10px; margin-top: 20px; }
+
+/* minmax(0, 1fr): a plain grid column grows to fit the no-wrap source names and pushes cards off a phone screen. */
+.event-list, .event-card, .event-drawer, .reader-body { grid-template-columns: minmax(0, 1fr); }
+.event-card, .news-item, .reader-body { overflow-wrap: anywhere; } /* posts often contain long bare URLs */
 
 .event-list { display: grid; gap: 12px; padding: 0 16px; }
 
