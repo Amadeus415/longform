@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { apiFetch } from "./api";
 import { getState, setState } from "./store";
-import type { ChannelFeed, ChannelHit } from "./types";
+import type { ChannelFeed, ChannelHit, ChannelPage } from "./types";
 
 const STALE_AFTER = 15 * 60_000;
 const FOREGROUND_COOLDOWN = 5 * 60_000;
@@ -123,6 +123,13 @@ export function refreshFeeds(force = false): Promise<void> {
 export async function findChannels(query: string): Promise<ChannelHit[]> {
   const response = await apiFetch(`/api/channels/find?q=${encodeURIComponent(query)}`);
   if (!response.ok) throw new Error("Search failed. Try again in a moment.");
+  return response.json();
+}
+
+/** One page (from 1) of everything a channel has published. */
+export async function fetchChannelPage(id: string, page: number): Promise<ChannelPage> {
+  const response = await apiFetch(`/api/channel/${id}/videos?page=${page}`);
+  if (!response.ok) throw new Error("Couldn’t load this channel’s episodes.");
   return response.json();
 }
 

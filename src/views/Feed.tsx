@@ -1,7 +1,7 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { refreshDiscover, useDiscoverStatus } from "../lib/discover";
 import { refreshFeeds, useFeedStatus } from "../lib/feed";
-import { navigate } from "../lib/nav";
+import { navigate, openChannel } from "../lib/nav";
 import { play, usePlayer, warm } from "../lib/player";
 import { dayKey, useStore } from "../lib/store";
 import type { LlmJudgment, PersonalScore, Video, VideoRating } from "../lib/types";
@@ -22,6 +22,8 @@ const LENGTHS: [Length, string, (s: number) => boolean][] = [
   ["mid", "1–2 hr", (s) => s >= 3600 && s < 7200],
   ["long", "2 hr+", (s) => s >= 7200],
 ];
+// Remembered while the app is open, so coming back from a channel lands on the same list and scroll position.
+let view: { sourceTab: SourceTab; channel: string | null; length: Length } = { sourceTab: "all", channel: null, length: "all" };
 const NEW_FOR = 3 * 86_400_000;
 
 export function Feed() {
@@ -49,11 +51,12 @@ export function Feed() {
   const status = useFeedStatus();
   const discoverStatus = useDiscoverStatus();
   const nowPlaying = usePlayer((p) => p.video?.id ?? null);
-  const [sourceTab, setSourceTab] = useState<SourceTab>("all");
-  const [channel, setChannel] = useState<string | null>(null);
-  const [length, setLength] = useState<Length>("all");
+  const [sourceTab, setSourceTab] = useState<SourceTab>(view.sourceTab);
+  const [channel, setChannel] = useState<string | null>(view.channel);
+  const [length, setLength] = useState<Length>(view.length);
   const [searching, setSearching] = useState(false);
   const [budgetDismissed, setBudgetDismissed] = useState(false);
+  useEffect(() => void (view = { sourceTab, channel, length }), [sourceTab, channel, length]);
   const topbarHidden = useHideOnScroll();
 
   // Pull-to-refresh updates followed channels only (anti-slot-machine: Discover is a calm daily edition).
@@ -299,6 +302,12 @@ export function Feed() {
         </div>
       ) : null}
 
+      {channel && (
+        <div className="more-row">
+          <button className="btn" onClick={() => openChannel(channel, channels.find((c) => c.id === channel)?.title ?? "")}>See all episodes</button>
+        </div>
+      )}
+
       {!loading && (
         <footer className="caught-up">
           <span className="check"><Icon name="check" strong /></span>
@@ -376,18 +385,20 @@ const Card = memo(function Card({
         </button>
       )}
       <div className="meta-row">
-        <Avatar id={video.channelId} title={video.channel} size={36} />
+        <ChannelLink video={video} className="avatar-link" hidden>
+          <Avatar id={video.channelId} title={video.channel} size={36} />
+        </ChannelLink>
         <div className="text">
           <button className="text-trigger" onClick={() => play(video)} tabIndex={-1}>
             <span className="title">{video.title}</span>
-            <div className="sub">
-              {now && <span className="playing">Playing · </span>}
-              {isDiscover && !frames && <span className="discover-inline">Discover · </span>}
-              {video.channel} · {ago(video.published)}
-              {!frames && video.seconds ? ` · ${span(video.seconds)}` : ""}
-              {left && <> · <span className="left">{left}</span></>}
-            </div>
           </button>
+          <div className="sub">
+            {now && <span className="playing">Playing · </span>}
+            {isDiscover && !frames && <span className="discover-inline">Discover · </span>}
+            <ChannelLink video={video} className="channel-link">{video.channel}</ChannelLink> · {ago(video.published)}
+            {!frames && video.seconds ? ` · ${span(video.seconds)}` : ""}
+            {left && <> · <span className="left">{left}</span></>}
+          </div>
           <div className="sub-reason">
             <button
               type="button"
@@ -418,7 +429,17 @@ const Card = memo(function Card({
   );
 });
 
-function clockLong(seconds: number): string {
+/** Opens the channel behind a video. `hidden` skips it for keyboards and screen readers, where the name link next to it does the job. */
+function ChannelLink({ video, className, hidden, children }: { video: Video; className: string; hidden?: boolean; children: ReactNode }) {
+  if (!video.channelId) return <>{children}</>;
+  return (
+    <button className={className} onClick={() => openChannel(video.channelId, video.channel)} tabIndex={hidden ? -1 : undefined} aria-hidden={hidden}>
+      {children}
+    </button>
+  );
+}
+
+export function clockLong(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);

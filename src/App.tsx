@@ -35,6 +35,7 @@ const loadNews = () => import("./views/News");
 const loadAlgorithm = () => import("./views/Algorithm");
 const loadLibrary = () => import("./views/Library");
 const loadChannels = () => import("./views/Channels");
+const loadChannel = () => import("./views/Channel");
 const loadNewsSources = () => import("./views/NewsSources");
 const loadOnboarding = () => import("./views/Onboarding");
 
@@ -42,6 +43,7 @@ const News = lazy(() => loadNews().then((m) => ({ default: m.News })));
 const Algorithm = lazy(() => loadAlgorithm().then((m) => ({ default: m.Algorithm })));
 const Library = lazy(() => loadLibrary().then((m) => ({ default: m.Library })));
 const Channels = lazy(() => loadChannels().then((m) => ({ default: m.Channels })));
+const Channel = lazy(() => loadChannel().then((m) => ({ default: m.Channel })));
 const NewsSources = lazy(() => loadNewsSources().then((m) => ({ default: m.NewsSources })));
 const Onboarding = lazy(() => loadOnboarding().then((m) => ({ default: m.Onboarding })));
 
@@ -260,6 +262,7 @@ export function App() {
         loadNews().catch(() => {});
         loadAlgorithm().catch(() => {});
         loadLibrary().catch(() => {});
+        loadChannel().catch(() => {});
       };
       if (typeof window.requestIdleCallback === "function") {
         window.requestIdleCallback(warm, { timeout: 3000 });
@@ -384,6 +387,7 @@ export function App() {
             />
           )}
           {route === "library/channels" && <Channels />}
+          {route.startsWith("channel/") && <Channel key={route} id={route.slice("channel/".length)} />}
           {route === "library/sources" && <NewsSources />}
         </Suspense>
       </main>
