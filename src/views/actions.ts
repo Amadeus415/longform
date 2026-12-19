@@ -1,4 +1,5 @@
 import { refreshFeeds } from "../lib/feed";
+import { openChannel } from "../lib/nav";
 import { openExternalUrl } from "../lib/native";
 import { play } from "../lib/player";
 import { addChannels, blockChannel, getState, removeChannel, saveProgress, setState, unblockChannel } from "../lib/store";
@@ -31,6 +32,7 @@ export function openVideoActions(video: Video, judgment?: LlmJudgment): void {
   ];
 
   if (video.channelId) {
+    actions.push({ icon: "list", label: `All episodes from ${video.channel}`, run: () => openChannel(video.channelId, video.channel) });
     if (isFollowed) {
       actions.push({
         icon: "unfollow",

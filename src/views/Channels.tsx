@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { findChannels, parseSubscriptions, refreshFeeds } from "../lib/feed";
-import { intent, navigate } from "../lib/nav";
+import { intent, navigate, openChannel } from "../lib/nav";
 import { openExternalUrl } from "../lib/native";
 import { STARTER_PACKS } from "../lib/starter";
 import { addChannels, useStore } from "../lib/store";
@@ -94,8 +94,10 @@ export function Channels() {
                 const newest = feeds[c.id]?.videos[0]?.published;
                 return (
                   <div key={c.id} className="row with-avatar static">
-                    <Avatar id={c.id} title={c.title} size={44} />
-                    <span className="label">{c.title || c.id}<small>{newest ? `Latest upload ${ago(newest).toLowerCase()}` : "Loading…"}</small></span>
+                    <button className="row-open" onClick={() => openChannel(c.id, c.title)}>
+                      <Avatar id={c.id} title={c.title} size={44} />
+                      <span className="label">{c.title || c.id}<small>{newest ? `Latest upload ${ago(newest).toLowerCase()}` : "Loading…"}</small></span>
+                    </button>
                     <button
                       className="icon-btn"
                       aria-label={`Options for ${c.title}`}

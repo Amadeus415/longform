@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { clock, lookupJudgment } from "../lib/filter";
+import { openChannel } from "../lib/nav";
 import { openExternalUrl, syncStatusBar } from "../lib/native";
 import {
   RATES, attachEmbed, close as stop, embedFailed, embedStateChanged, embedTick, expand, getPlayer, minimize, play, seek, setMode, setRate, skip, toggle,
@@ -178,10 +179,11 @@ export function PlayerSheet() {
           )}
 
           <h2 className="np-title">{video.title}</h2>
-          <div className="np-channel">
+          <button className="np-channel" disabled={!video.channelId} onClick={() => (minimize(), openChannel(video.channelId, video.channel))}>
             <Avatar id={video.channelId} title={video.channel} size={24} />
             <span>{video.channel}{video.published ? ` · ${ago(video.published)}` : ""}</span>
-          </div>
+            {video.channelId && <Icon name="right" size={16} />}
+          </button>
           {p.error && (
             <div className="np-error" role="status">
               <span>{p.error}</span>

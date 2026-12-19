@@ -732,6 +732,7 @@ img { display: block; }
 .row.with-avatar + .row::before { left: 72px; }
 .row .label { flex: 1; min-width: 0; font-size: 16px; }
 .row .label small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-2); }
+.row-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; text-align: left; }
 .row .value { color: var(--text-2); font-size: 15px; white-space: nowrap; }
 .row .chev { color: var(--text-3); }
 .row:active { background: var(--surface-2); }
@@ -1021,7 +1022,7 @@ img { display: block; }
 .embed-fallback .pill:active { transform: scale(0.97); }
 
 .np-title { margin: 22px 0 8px; font: 700 22px/1.25 var(--display); letter-spacing: -0.02em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.np-channel { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 15px; font-weight: 500; }
+.np-channel { display: flex; min-height: 36px; max-width: 100%; text-align: left; align-items: center; gap: 8px; color: var(--text-2); font-size: 15px; font-weight: 500; }
 .np-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: rgba(255, 92, 95, 0.16); color: #ffb3b4; font-size: 14px; }
 .np-error-btn { flex: none; padding: 6px 12px; border-radius: 999px; background: #fff; color: #0a0b0e; font-size: 13px; font-weight: 650; }
 

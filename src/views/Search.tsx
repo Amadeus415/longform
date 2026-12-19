@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { contains } from "../lib/filter";
-import { navigate } from "../lib/nav";
+import { navigate, openChannel } from "../lib/nav";
 import { play } from "../lib/player";
 import { useStore } from "../lib/store";
 import type { Video } from "../lib/types";
@@ -132,10 +132,11 @@ export function Search({ onClose }: { onClose: () => void }) {
         <>
           <div className="search-section">Channels</div>
           {matchingChannels.map((c) => (
-            <div key={c.id} className="row with-avatar static">
+            <button key={c.id} className="row with-avatar" onClick={() => (onClose(), openChannel(c.id, c.title))}>
               <Avatar id={c.id} title={c.title} size={40} />
               <span className="label">{c.title}</span>
-            </div>
+              <span className="chev"><Icon name="right" size={18} /></span>
+            </button>
           ))}
         </>
       )}
