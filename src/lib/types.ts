@@ -123,6 +123,16 @@ export type ChannelFeed = {
   stale?: boolean;
 };
 
+/** One page of a channel's full back catalog, newest first. */
+export type ChannelPage = {
+  id: string;
+  title: string;
+  handle?: string;
+  subscribers?: string;
+  videos: Video[];
+  more: boolean;
+};
+
 export type ChannelHit = {
   id: string;
   title: string;

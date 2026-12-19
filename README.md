@@ -113,6 +113,7 @@ local-first state, tombstones, ratings   ◄─►  GET/PUT /api/me/state (If-Ma
 lightweight playback ticks (every 30s)   ──►  PATCH /api/me/progress
 batched channel refresh (≤50/req)        ──►  POST /api/channels/batch
                                                 └ SQLite channel_feeds + ETag RSS + YT token bucket
+channel page, every episode              ──►  GET /api/channel/:id/videos?page=n
 daily Discover edition (1×/day)          ──►  POST /api/discover
                                                 └ Watch-Next graph (or encrypted cookie on self-host)
 deterministic filter + on-device taste   ──►  POST /api/judge (rate-limited, daily budget)

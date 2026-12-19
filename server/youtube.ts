@@ -588,7 +588,7 @@ async function resolveDirect(q: string): Promise<ChannelHit | null> {
   };
 }
 
-function handleFrom(value?: string): string | undefined {
+export function handleFrom(value?: string): string | undefined {
   return value?.match(/@[\w.-]+/)?.[0];
 }
 
