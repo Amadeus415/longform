@@ -1292,6 +1292,7 @@ img { display: block; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: -8px;
   padding-top: 4px;
   border-top: 1px solid var(--line);
 }
@@ -1300,7 +1301,7 @@ img { display: block; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 32px;
+  height: 44px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-2);
@@ -1308,17 +1309,19 @@ img { display: block; }
 .event-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
 
 .event-done {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 30px;
-  padding: 0 11px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--bg);
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
+.event-done::after { content: ""; position: absolute; inset: -6px; } /* 44px tap area around a small pill */
 
 .event-drawer {
   list-style: none;
@@ -1334,6 +1337,7 @@ img { display: block; }
   align-items: flex-start;
   gap: 10px;
   width: 100%;
+  min-height: 44px;
   padding: 6px 4px;
   border-radius: 10px;
   text-align: left;
