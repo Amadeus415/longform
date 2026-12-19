@@ -27,6 +27,7 @@ import {
   startGoogleAuth,
   verifyPassword,
 } from "./auth.ts";
+import { MAX_CHANNEL_PAGE, getChannelPage } from "./channel.ts";
 import { enqueueDiscoverJudging } from "./crawler.ts";
 import {
   bumpUserTokenVersion,
@@ -466,6 +467,24 @@ app.get("/api/channel/:id", async (c) => {
     return c.json(feed);
   } catch (error) {
     console.error(`[channel] ${id}: ${(error as Error).message}`);
+    return c.json({ error: "Could not load this channel" }, 502);
+  }
+});
+
+/** A channel's full back catalog, one page at a time. */
+app.get("/api/channel/:id/videos", async (c) => {
+  const limited = enforceRateLimit(c, "channel-videos", 120, 15 * 60_000);
+  if (limited) return limited;
+  const id = c.req.param("id");
+  if (!isChannelId(id)) return c.json({ error: "Not a channel ID" }, 400);
+  const page = Number(c.req.query("page") ?? 1);
+  if (!Number.isInteger(page) || page < 1 || page > MAX_CHANNEL_PAGE) return c.json({ error: "Not a page number" }, 400);
+  try {
+    const result = await getChannelPage(id, page, activeUserId(c));
+    c.header("Cache-Control", isAuthEnabled() ? "private, max-age=300" : "public, max-age=300");
+    return c.json(result);
+  } catch (error) {
+    console.error(`[channel-videos] ${id} page ${page}: ${(error as Error).message}`);
     return c.json({ error: "Could not load this channel" }, 502);
   }
 });
