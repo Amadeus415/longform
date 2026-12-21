@@ -97,9 +97,6 @@ export type DiscoverFeed = {
   editionDay?: string;
   /** Fixed set of video IDs locked for today's edition so finishing/rating one never backfills more. */
   lockedEditionIds?: string[];
-  hasCookie: boolean;
-  cookieSource?: "user" | "env" | "none";
-  fallbackReason?: string;
   videos: Video[];
   fetchedAt: number;
 };

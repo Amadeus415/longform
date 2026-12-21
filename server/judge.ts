@@ -153,17 +153,17 @@ export function geminiModel(): string {
   return (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
 }
 
-export function dailyGeminiBudget(): number {
+function dailyGeminiBudget(): number {
   const parsed = Number(process.env.GEMINI_DAILY_BUDGET);
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : DEFAULT_DAILY_BUDGET;
 }
 
-export function userDailyGeminiBudget(): number {
+function userDailyGeminiBudget(): number {
   const parsed = Number(process.env.GEMINI_USER_DAILY_BUDGET);
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : DEFAULT_USER_DAILY_BUDGET;
 }
 
-export function backgroundGeminiBudget(): number {
+function backgroundGeminiBudget(): number {
   return Math.max(50, Math.floor(dailyGeminiBudget() * 0.25));
 }
 
@@ -182,7 +182,7 @@ export function getJudgeStatus(): JudgeStatus {
 }
 
 /** Strip angle brackets and control chars from ALL untrusted metadata fields so tags can never be closed. */
-export function sanitizePromptText(text: string | undefined, maxLen = 260): string {
+function sanitizePromptText(text: string | undefined, maxLen = 260): string {
   if (!text) return "";
   return text
     .replace(/https?:\/\/\S+/gi, "")

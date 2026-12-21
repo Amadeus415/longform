@@ -30,7 +30,7 @@ type MediaTokenInfo = {
   email?: string;
 };
 
-export function allowedEmails(): Set<string> {
+function allowedEmails(): Set<string> {
   const raw = process.env.ALLOWED_EMAILS ?? "";
   return new Set(
     raw
@@ -40,7 +40,7 @@ export function allowedEmails(): Set<string> {
   );
 }
 
-export function adminEmails(): Set<string> {
+function adminEmails(): Set<string> {
   const raw = process.env.ADMIN_EMAILS ?? "";
   const explicit = raw
     .split(/[,\s]+/)
@@ -299,7 +299,7 @@ export function clearSessionCookie(c: Context): void {
 
 type OAuthState = { state: string; verifier: string; client: "web" | "native"; nativeChallenge?: string; exp: number };
 
-export function oauthCallbackUrl(c: Context): string {
+function oauthCallbackUrl(c: Context): string {
   const explicit = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
   if (explicit) return `${explicit}/api/auth/google/callback`;
   const host = c.req.header("x-forwarded-host") || c.req.header("host");

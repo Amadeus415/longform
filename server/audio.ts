@@ -39,14 +39,14 @@ function maxYtdlpQueue(): number {
   return Number.isFinite(n) && n >= 1 ? Math.round(n) : 16;
 }
 
-export class AudioBusyError extends Error {
+class AudioBusyError extends Error {
   constructor(message = "Audio resolver busy; please retry shortly") {
     super(message);
     this.name = "AudioBusyError";
   }
 }
 
-type YtdlpWaiter = { wake: () => void; cancel: (err: Error) => void; timer: ReturnType<typeof setTimeout> };
+type YtdlpWaiter = { wake: () => void; timer: ReturnType<typeof setTimeout> };
 let ytdlpInflight = 0;
 const ytdlpWaiters: YtdlpWaiter[] = [];
 let activeRelays = 0;
@@ -65,10 +65,6 @@ async function withYtdlpSlot<T>(fn: () => Promise<T>, waitMs = 15_000): Promise<
           clearTimeout(waiter.timer);
           resolve();
         },
-        cancel: (err) => {
-          clearTimeout(waiter.timer);
-          reject(err);
-        },
         timer: setTimeout(() => {
           const idx = ytdlpWaiters.indexOf(waiter);
           if (idx !== -1) ytdlpWaiters.splice(idx, 1);
@@ -86,18 +82,6 @@ async function withYtdlpSlot<T>(fn: () => Promise<T>, waitMs = 15_000): Promise<
       ytdlpWaiters.shift()?.wake();
     } else {
       ytdlpInflight = Math.max(0, ytdlpInflight - 1);
-    }
-  }
-}
-
-export function resetAudioLimitsForTests(): void {
-  ytdlpInflight = 0;
-  activeRelays = 0;
-  while (ytdlpWaiters.length > 0) {
-    const w = ytdlpWaiters.shift();
-    if (w) {
-      clearTimeout(w.timer);
-      w.cancel(new AudioBusyError("Reset"));
     }
   }
 }

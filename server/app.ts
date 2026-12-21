@@ -37,13 +37,12 @@ import {
   isDbReady,
   patchUserProgress,
   saveUserState,
-  setUserYoutubeCookie,
   titleFingerprint,
   upsertUser,
   type SyncedDiscoverEdition,
   type SyncedStatePayload,
 } from "./db.ts";
-import { canSaveUserYoutubeCookie, getDiscoverCookieStatus, getDiscoverFeed, normalizeYoutubeCookie } from "./discover.ts";
+import { getDiscoverFeed } from "./discover.ts";
 import { geminiModel, getJudgeStatus, judgeVideos, type JudgeCandidate } from "./judge.ts";
 import { findNewsSources, getNewsAvatarImage, getNewsItemImage, getNewsSourceFeed, parseSourceId } from "./news.ts";
 import { checkRateLimit } from "./ratelimit.ts";
@@ -629,10 +628,7 @@ app.get("/api/video/:id", async (c) => {
 
 app.get("/api/discover/status", (c) => {
   c.header("Cache-Control", "no-store");
-  return c.json({
-    ...getDiscoverCookieStatus(activeUserId(c), isOwnerCaller(c)),
-    judge: getJudgeStatus(),
-  });
+  return c.json({ judge: getJudgeStatus() });
 });
 
 app.post("/api/discover", async (c) => {
@@ -681,36 +677,6 @@ app.post("/api/discover", async (c) => {
     console.error(`[discover] ${(error as Error).message}`);
     return c.json({ error: "Could not load recommendations" }, 502);
   }
-});
-
-app.post("/api/discover/cookie", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const limited = enforceRateLimit(c, "discover-cookie", 10, 15 * 60_000);
-  if (limited) return limited;
-  if (!canSaveUserYoutubeCookie()) {
-    return c.json(
-      { error: "Per-user YouTube cookies are disabled on public multi-user servers for account security." },
-      403,
-    );
-  }
-  const parsed = await readJsonWithCap<{ cookie?: unknown }>(c, 64 * 1024);
-  if (!parsed.ok) return parsed.res;
-  const raw = typeof parsed.data?.cookie === "string" ? parsed.data.cookie : "";
-  const normalized = normalizeYoutubeCookie(raw);
-  if (!normalized) return c.json({ error: "Paste a valid YouTube Cookie header or Netscape cookies.txt." }, 400);
-  setUserYoutubeCookie(activeUserId(c), normalized);
-  return c.json({ ok: true, ...getDiscoverCookieStatus(activeUserId(c), isOwnerCaller(c)) });
-});
-
-app.delete("/api/discover/cookie", (c) => {
-  c.header("Cache-Control", "no-store");
-  setUserYoutubeCookie(activeUserId(c), null);
-  return c.json({ ok: true, ...getDiscoverCookieStatus(activeUserId(c), isOwnerCaller(c)) });
-});
-
-app.get("/api/judge/status", (c) => {
-  c.header("Cache-Control", "no-store");
-  return c.json(getJudgeStatus());
 });
 
 app.post("/api/judge", async (c) => {

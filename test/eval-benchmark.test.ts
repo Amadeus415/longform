@@ -8,7 +8,6 @@ import {
   getCachedJudgments,
   getDailyUsage,
   getStoredChannelFeed,
-  getUserYoutubeCookie,
   pruneOldCacheRows,
   refreshChannelPopularityAndListStale,
   resetDbForTests,
@@ -17,7 +16,7 @@ import {
   upsertCatalogVideos,
   upsertUser,
 } from "../server/db";
-import { resolveYoutubeCookie } from "../server/discover";
+import { discoverCookie } from "../server/discover";
 import { buildJudgePrompt, clearJudgeMemoryCacheForTests, DEFAULT_MODEL, judgeVideos } from "../server/judge";
 import {
   getYoutubeBackoffUntil,
@@ -75,7 +74,6 @@ const ENV_KEYS = [
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
   "ALLOW_PUBLIC_SIGNUP",
-  "ALLOW_USER_YOUTUBE_COOKIES",
   "SESSION_SECRET",
   "TRUST_PROXY",
   "FLY_APP_NAME",
@@ -454,8 +452,8 @@ describe("quality-first Discover ranking, locked finite edition & default-config
 describe("scale, rate limiting, sync CRDT tombstones, multi-device budgets & security", () => {
   it("enforces rate limits on /api/discover and /api/news/find and isolates owner env cookie", async () => {
     process.env.YOUTUBE_COOKIE = "SID=owner_home_cookie";
-    expect(resolveYoutubeCookie("owner", true)).toEqual({ cookie: "SID=owner_home_cookie", source: "env" });
-    expect(resolveYoutubeCookie("other-user", false)).toEqual({ cookie: null, source: "none" });
+    expect(discoverCookie(true)).toBe("SID=owner_home_cookie");
+    expect(discoverCookie(false)).toBeNull();
 
     for (let i = 0; i < 10; i++) {
       const res = await app.request("/api/discover", {
@@ -472,30 +470,6 @@ describe("scale, rate limiting, sync CRDT tombstones, multi-device budgets & sec
     });
     expect(blocked.status).toBe(429);
     expect(blocked.headers.get("retry-after")).toBeTruthy();
-  });
-
-  it("blocks per-user YouTube cookies when ALLOW_PUBLIC_SIGNUP=true and encrypts them when enabled", async () => {
-    process.env.GOOGLE_CLIENT_ID = "cid";
-    process.env.GOOGLE_CLIENT_SECRET = "csec";
-    process.env.ALLOW_PUBLIC_SIGNUP = "true";
-    process.env.SESSION_SECRET = "super-secret-key-123";
-
-    const token = createSessionToken(Math.floor(Date.now() / 1000), "user@example.com", { uid: "u1" });
-    const denied = await app.request("/api/discover/cookie", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ cookie: "SID=my-google-session" }),
-    });
-    expect(denied.status).toBe(403);
-
-    process.env.ALLOW_USER_YOUTUBE_COOKIES = "true";
-    const allowed = await app.request("/api/discover/cookie", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ cookie: "SID=my-google-session" }),
-    });
-    expect(allowed.status).toBe(200);
-    expect(getUserYoutubeCookie("u1")).toBe("SID=my-google-session");
   });
 
   it("keeps deletions deleted, lets newer re-follows beat older tombstones, sums cross-device listening, and enforces 409 conflicts", async () => {

@@ -2,9 +2,8 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Innertube } from "youtubei.js";
 import type { DiscoverFeed, Video } from "../src/lib/types.ts";
-import { isPublicSignupEnabled } from "./auth.ts";
 import { cached } from "./cache.ts";
-import { getUserYoutubeCookie, isDbReady, upsertCatalogVideos } from "./db.ts";
+import { upsertCatalogVideos } from "./db.ts";
 import { withYoutubeGate } from "./ratelimit.ts";
 import { isChannelId, timedYoutubeFetch, yt } from "./youtube.ts";
 
@@ -15,19 +14,6 @@ const MAX_SEEDS = 6;
 const MAX_DISCOVER = 40;
 
 type SeedInput = { id: string; channel?: string; title?: string };
-
-/**
- * Per-user Google/YouTube cookies are disabled by default on public multi-user servers
- * (storing full Google session cookies on a shared multi-tenant server is a security risk).
- * Single-user/private self-hosts can use them freely, or set ALLOW_USER_YOUTUBE_COOKIES=true.
- */
-export function canSaveUserYoutubeCookie(): boolean {
-  if (!isDbReady()) return false;
-  if (isPublicSignupEnabled() && process.env.ALLOW_USER_YOUTUBE_COOKIES?.trim().toLowerCase() !== "true") {
-    return false;
-  }
-  return true;
-}
 
 /**
  * Normalize either a raw HTTP Cookie header ("SID=...; HSID=...") or a Netscape cookies.txt file
@@ -94,34 +80,9 @@ function envYoutubeCookie(): string | null {
   return null;
 }
 
-export function resolveYoutubeCookie(
-  userId: string,
-  allowEnvCookie = true,
-): { cookie: string | null; source: "user" | "env" | "none" } {
-  if (canSaveUserYoutubeCookie()) {
-    const userRaw = getUserYoutubeCookie(userId);
-    if (userRaw) {
-      const parsed = normalizeYoutubeCookie(userRaw);
-      if (parsed) return { cookie: parsed, source: "user" };
-    }
-  }
-  if (allowEnvCookie) {
-    const env = envYoutubeCookie();
-    if (env) return { cookie: env, source: "env" };
-  }
-  return { cookie: null, source: "none" };
-}
-
-export function getDiscoverCookieStatus(
-  userId: string,
-  allowEnvCookie = true,
-): {
-  hasCookie: boolean;
-  source: "user" | "env" | "none";
-  canSaveCookie: boolean;
-} {
-  const { cookie, source } = resolveYoutubeCookie(userId, allowEnvCookie);
-  return { hasCookie: Boolean(cookie), source, canSaveCookie: canSaveUserYoutubeCookie() };
+/** The YouTube cookie this server was given, for its owner only: nobody else should see the owner's recommendations. */
+export function discoverCookie(isOwner: boolean): string | null {
+  return isOwner ? envYoutubeCookie() : null;
 }
 
 function cookieHash(cookie: string): string {
@@ -348,7 +309,7 @@ async function fetchHomeFeedCandidates(cookie: string, allowBypassCache: boolean
           ...v,
           source: "discover",
           recommendedVia: "home",
-          recommendedReason: "Candidate from YouTube Home",
+          recommendedReason: "From your YouTube Home",
           // Keep source score bounded (0..15) so AI quality & personal taste always lead ranking!
           recommendedScore: Math.max(1, Math.round(((60 - videos.length) / 60) * 15)),
         });
@@ -425,10 +386,7 @@ async function fetchRelatedCandidates(
   }
 
   const scored = [...byId.values()].map(({ video, hits, viaChannels, rankSum }) => {
-    const reason =
-      viaChannels.length >= 2
-        ? `Across ${viaChannels.length} channels (${viaChannels.slice(0, 2).join(", ")})`
-        : `Related to ${viaChannels[0]}`;
+    const reason = `Related to ${viaChannels.slice(0, 2).join(" and ")}`;
     // Bounded source tie-breaker (1..15) so AI educational score + user taste always dominate ranking.
     const rawStrength = hits * 25 + rankSum;
     const normalizedScore = Math.min(15, Math.max(1, Math.round(rawStrength / 8)));
@@ -460,9 +418,8 @@ export async function getDiscoverFeed(input: {
 }): Promise<DiscoverFeed> {
   const exclude = new Set(input.excludeChannelIds.filter(isChannelId));
   const excludeNames = new Set((input.excludeChannelNames ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean));
-  const { cookie, source: cookieSource } = resolveYoutubeCookie(input.userId, input.allowEnvCookie !== false);
+  const cookie = discoverCookie(Boolean(input.allowEnvCookie));
   const editionDay = new Date().toISOString().slice(0, 10);
-  let fallbackReason: string | undefined;
 
   if (cookie) {
     try {
@@ -475,16 +432,12 @@ export async function getDiscoverFeed(input: {
         return {
           mode: "home",
           editionDay,
-          hasCookie: true,
-          cookieSource,
           videos: filtered,
           fetchedAt: Date.now(),
         };
       }
-      fallbackReason = "YouTube Home returned no new unfollowed videos; using Watch-Next candidates.";
     } catch (error) {
       console.error(`[discover] Home feed failed, falling back to Watch-Next: ${(error as Error).message}`);
-      fallbackReason = "YouTube cookie may have expired; using Watch-Next candidates instead.";
     }
   }
 
@@ -493,9 +446,6 @@ export async function getDiscoverFeed(input: {
   return {
     mode: "related",
     editionDay,
-    hasCookie: Boolean(cookie),
-    cookieSource,
-    fallbackReason,
     videos: related,
     fetchedAt: Date.now(),
   };

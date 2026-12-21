@@ -805,7 +805,7 @@ function originOf(raw: string): string | undefined {
   }
 }
 
-export function domainOf(raw: string): string | undefined {
+function domainOf(raw: string): string | undefined {
   try {
     return new URL(raw).hostname.replace(/^www\./, "");
   } catch {
