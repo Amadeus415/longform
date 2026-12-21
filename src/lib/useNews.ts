@@ -20,7 +20,19 @@ export function useNews() {
 
   const readIds = useMemo(() => new Set(Object.keys(read)), [read]);
 
-  const { shown, hidden } = useMemo(() => applyNewsRules(all, rules, { now: Date.now(), read: readIds }), [all, rules, readIds]);
+  // Anchor `now` to the latest feed refresh (or current clock when newer) so age filtering stays crisp.
+  const latestFetchedAt = useMemo(() => {
+    let max = 0;
+    for (const f of Object.values(feeds)) {
+      if (f.fetchedAt > max) max = f.fetchedAt;
+    }
+    return max;
+  }, [feeds]);
+
+  const { shown, hidden } = useMemo(
+    () => applyNewsRules(all, rules, { now: Math.max(Date.now(), latestFetchedAt), read: readIds }),
+    [all, rules, readIds, latestFetchedAt],
+  );
 
   const brief = useMemo(() => buildDailyBrief(shown), [shown]);
 

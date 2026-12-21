@@ -180,6 +180,8 @@ export type NewsItem = {
   /** Secondary link (e.g. Bluesky post or HN thread when `url` is an external article). */
   discussionUrl?: string;
   domain?: string;
+  /** Editorial thumbnail / hero image URL extracted from the feed or Bluesky embed. */
+  image?: string;
   published: string; // ISO date
   isRepost?: boolean;
   isReply?: boolean;

@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { isJudgeAttemptExhausted, judgeFeedVideos, useDiscoverStatus } from "./discover";
 import { applyRules, lookupJudgment, needsLlmJudge, type Hidden, type Rules } from "./filter";
 import { buildTasteProfile, computePersonalScore } from "./personalize";
-import { currentRules, dayKey, setState, useStore, type Progress } from "./store";
+import { currentRules, dayKey, getState, setState, useStore, type Progress } from "./store";
 import type { LlmJudgment, PersonalScore, Video } from "./types";
 
 /**
@@ -379,5 +379,9 @@ export function useFeed(rulesOverride?: Rules) {
 }
 
 export function toVideo(p: Progress): Video {
+  const full = p.video.channelId
+    ? getState().feeds[p.video.channelId]?.videos.find((v) => v.id === p.video.id)
+    : undefined;
+  if (full) return { ...full, seconds: full.seconds ?? p.video.seconds ?? p.d };
   return { ...p.video, seconds: p.video.seconds ?? p.d };
 }

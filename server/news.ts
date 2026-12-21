@@ -9,9 +9,11 @@ import { getStoredNewsFeed, saveStoredNewsFeed } from "./db.ts";
 const FEED_TTL = 15 * 60_000;
 const FEED_SWR_MS = 12 * 60 * 60_000; // serve stale news feeds immediately up to 12h while refreshing in background
 const AVATAR_TTL = 24 * 60 * 60_000;
+const IMAGE_TTL = 24 * 60 * 60_000;
 const FETCH_TIMEOUT = 9_000;
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const MAX_AVATAR_BYTES = 1 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const UA = "Longform/0.1 (+https://github.com/Amadeus415/longform)";
 
@@ -329,26 +331,35 @@ async function fetchBlueskyFeed(sourceId: string, handle: string): Promise<NewsS
     const postHandle: string = postAuthor.handle ?? handle;
     const rkey = String(post.uri).split("/").pop() ?? "";
     const postUrl = `https://bsky.app/profile/${postHandle}/post/${rkey}`;
-    const rawText = cleanText(record.text ?? "");
+    const rawText = cleanSocialText(record.text ?? "");
     const isRepost = Boolean(entry.reason?.$type?.includes("reasonRepost"));
     const isReply = Boolean(entry.reply || record.reply);
 
     const external = post.embed?.external ?? post.embed?.media?.external;
-    const linkUrl = typeof external?.uri === "string" && isSafeHttpUrl(external.uri) ? external.uri : undefined;
+    const facetLink = firstBlueskyFacetLink(record.facets);
+    const linkUrl =
+      (typeof external?.uri === "string" && isSafeHttpUrl(external.uri) ? external.uri : undefined) ?? facetLink;
     const linkTitle = cleanText(external?.title ?? "");
-    const linkDesc = cleanText(external?.description ?? "");
+    const linkDesc = cleanRssText(external?.description ?? "");
+    const image = safeUrl(
+      external?.thumb ??
+        post.embed?.images?.[0]?.thumb ??
+        post.embed?.media?.images?.[0]?.thumb ??
+        post.embed?.thumbnail ??
+        post.embed?.media?.thumbnail,
+    );
 
     const quotedRecord = post.embed?.record?.value
       ? post.embed.record
       : post.embed?.record?.record?.value
         ? post.embed.record.record
         : null;
-    const quotedText = quotedRecord?.value?.text ? cleanText(quotedRecord.value.text) : undefined;
+    const quotedText = quotedRecord?.value?.text ? cleanSocialText(quotedRecord.value.text) : undefined;
     const quotedAuthor = quotedRecord?.author?.displayName || quotedRecord?.author?.handle || undefined;
 
     const primaryUrl = linkUrl ?? postUrl;
-    const body = rawText || linkDesc || quotedText || "";
     const title = linkTitle || headlineFrom(rawText || linkDesc || quotedText || "Post");
+    const body = chooseSocialBody(rawText, title, linkDesc, quotedText);
     const published = toIso(record.createdAt ?? post.indexedAt);
     if (!published || (!title && !body)) continue;
 
@@ -364,6 +375,7 @@ async function fetchBlueskyFeed(sourceId: string, handle: string): Promise<NewsS
       url: primaryUrl,
       discussionUrl: linkUrl ? postUrl : undefined,
       domain: domainOf(primaryUrl),
+      ...(image ? { image } : {}),
       published,
       isRepost,
       isReply,
@@ -459,7 +471,9 @@ export function parseXmlFeed(rawXml: string, sourceId: string, feedUrl: string):
         const itemTitle = cleanText(textOf(entry.title));
         const link = firstHref(entry.link) || safeUrl(textOf(entry.guid)) || siteUrl || feedUrl;
         const rawSummary = textOf(entry.description) || textOf(entry["content:encoded"]) || textOf(entry.summary);
-        const body = stripHtml(rawSummary);
+        const rawHtml = [textOf(entry["content:encoded"]), textOf(entry.description), textOf(entry.summary)].filter(Boolean).join(" ");
+        const body = cleanRssText(stripHtml(rawSummary));
+        const image = extractRssImage(entry, rawHtml, link);
         const published = toIso(textOf(entry.pubDate) || textOf(entry["dc:date"]) || textOf(entry.published) || textOf(entry.updated));
         const id = textOf(entry.guid) || link || `${sourceId}:${itemTitle}`;
         if (!published || (!itemTitle && !body)) return null;
@@ -473,6 +487,7 @@ export function parseXmlFeed(rawXml: string, sourceId: string, feedUrl: string):
           text: body || itemTitle,
           url: link,
           domain: domainOf(link),
+          ...(image ? { image } : {}),
           published,
         };
       })
@@ -493,7 +508,9 @@ export function parseXmlFeed(rawXml: string, sourceId: string, feedUrl: string):
         const itemTitle = cleanText(textOf(entry.title));
         const link = atomLink(entry.link, "alternate") || firstHref(entry.link) || siteUrl || feedUrl;
         const rawSummary = textOf(entry.summary) || textOf(entry.content);
-        const body = stripHtml(rawSummary);
+        const rawHtml = [textOf(entry.content), textOf(entry.summary)].filter(Boolean).join(" ");
+        const body = cleanRssText(stripHtml(rawSummary));
+        const image = extractRssImage(entry, rawHtml, link);
         const published = toIso(textOf(entry.published) || textOf(entry.updated));
         const id = textOf(entry.id) || link || `${sourceId}:${itemTitle}`;
         if (!published || (!itemTitle && !body)) return null;
@@ -507,6 +524,7 @@ export function parseXmlFeed(rawXml: string, sourceId: string, feedUrl: string):
           text: body || itemTitle,
           url: link,
           domain: domainOf(link),
+          ...(image ? { image } : {}),
           published,
         };
       })
@@ -661,7 +679,11 @@ export function getNewsAvatarImage(sourceId: string): Promise<{ bytes: ArrayBuff
   const parsed = parseSourceId(sourceId);
   if (!parsed) return Promise.resolve(null);
   return cached(`news-avatar-bytes:${sourceId}`, AVATAR_TTL, async () => {
-    const cachedAvatar = peekCached<string>(`news-avatar:${sourceId}`)?.value ?? null;
+    const cachedAvatar =
+      peekCached<string>(`news-avatar:${sourceId}`)?.value ??
+      peekCached<NewsSourceFeed>(`news:${sourceId}`, "feeds")?.value.avatar ??
+      getStoredNewsFeed(sourceId)?.feed.avatar ??
+      null;
     const candidates: string[] = [];
     if (cachedAvatar && isSafeHttpUrl(cachedAvatar)) candidates.push(cachedAvatar);
 
@@ -694,6 +716,33 @@ export function getNewsAvatarImage(sourceId: string): Promise<{ bytes: ArrayBuff
       }
     }
     return null;
+  });
+}
+
+/**
+ * Proxy a story's editorial image by (sourceId, itemId) using only image URLs parsed by this server
+ * (never arbitrary user-supplied URLs), preserving strict CSP and preventing open-proxy / SSRF abuse.
+ */
+export function getNewsItemImage(sourceId: string, itemId: string): Promise<{ bytes: ArrayBuffer; type: string } | null> {
+  if (!parseSourceId(sourceId) || !itemId || itemId.length > 512) return Promise.resolve(null);
+  const feed =
+    peekCached<NewsSourceFeed>(`news:${sourceId}`, "feeds")?.value ??
+    getStoredNewsFeed(sourceId)?.feed ??
+    null;
+  const imageUrl = feed?.items.find((it) => it.id === itemId)?.image;
+  if (!imageUrl || !isSafeHttpUrl(imageUrl)) return Promise.resolve(null);
+
+  return cached(`news-img-bytes:${sourceId}:${itemId}`, IMAGE_TTL, async () => {
+    try {
+      const res = await safeFetch(imageUrl, { Accept: "image/avif,image/webp,image/*,*/*;q=0.5" }, MAX_IMAGE_BYTES);
+      const mediaType = res.contentType.split(";")[0].trim().toLowerCase();
+      if (!res.ok || !mediaType.startsWith("image/") || mediaType === "image/svg+xml") return null;
+      const buf = new ArrayBuffer(res.bytes.byteLength);
+      new Uint8Array(buf).set(res.bytes);
+      return { bytes: buf, type: mediaType };
+    } catch {
+      return null;
+    }
   });
 }
 
@@ -797,6 +846,114 @@ function decodeEntities(text: string): string {
 
 function cleanText(text: string): string {
   return text.replace(/\s+/g, " ").trim();
+}
+
+/** Remove bare URLs, shortlinks, and trailing "Read more:" stubs from social wire posts. */
+export function cleanSocialText(raw: string): string {
+  return cleanText(
+    raw
+      .replace(/https?:\/\/\S+/gi, " ")
+      .replace(/\b(?:www\.[a-z0-9.-]+\/\S*|(?:reut\.rs|bloom\.bg|nyti\.ms|on\.ft\.com|wapo\.st|econ\.st|buff\.ly|bit\.ly|t\.co|bbc\.in|n\.pr|trib\.al|ti\.me|theverge\.com|arstechnica\.com|techcrunch\.com|wired\.com|404media\.co)\/\S*)/gi, " ")
+      .replace(/(?:read more|more here|full story|link|story|details)\s*:\s*$/i, "")
+      .replace(/[\s•|—–-]+$/, ""),
+  );
+}
+
+/** Strip common RSS feed boilerplate ("The post ... appeared first on ...", trailing ellipses). */
+export function cleanRssText(raw: string): string {
+  return cleanText(
+    raw
+      .replace(/\bThe post\b[\s\S]*?\bappeared first on\b[^.]*\.?\s*$/i, "")
+      .replace(/\bContinue reading\b[\s\S]*$/i, "")
+      .replace(/\s*\[\s*(?:…|\.\.\.)\s*\]\s*$/, "…"),
+  );
+}
+
+function chooseSocialBody(cleanedText: string, title: string, linkDesc: string, quotedText?: string): string {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const nt = norm(title);
+  const nc = norm(cleanedText);
+  const isDuplicateOfTitle = !nc || nc === nt || (nt.length >= 24 && (nc.startsWith(nt) || nt.startsWith(nc)) && Math.abs(nc.length - nt.length) < 24);
+  if (isDuplicateOfTitle && linkDesc && norm(linkDesc) !== nt) {
+    return linkDesc;
+  }
+  return cleanedText || linkDesc || quotedText || "";
+}
+
+function firstBlueskyFacetLink(facets: unknown): string | undefined {
+  if (!Array.isArray(facets)) return undefined;
+  for (const facet of facets) {
+    const features = (facet as { features?: unknown })?.features;
+    if (!Array.isArray(features)) continue;
+    for (const feat of features) {
+      const f = feat as { $type?: string; uri?: string };
+      if (f?.$type === "app.bsky.richtext.facet#link" && typeof f.uri === "string" && isSafeHttpUrl(f.uri)) {
+        return f.uri;
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractRssImage(entry: Record<string, unknown>, rawHtml: string, baseUrl: string): string | undefined {
+  const candidates: { url: string; width: number }[] = [];
+  const pushCandidate = (rawUrl: unknown, rawWidth?: unknown) => {
+    if (typeof rawUrl !== "string") return;
+    let resolved = rawUrl.trim();
+    if (!resolved) return;
+    try {
+      resolved = new URL(resolved, baseUrl).toString();
+    } catch {
+      return;
+    }
+    if (!isSafeHttpUrl(resolved) || isTrackingImage(resolved)) return;
+    const width = Number(rawWidth ?? 0);
+    candidates.push({ url: resolved, width: Number.isFinite(width) && width > 0 ? width : 0 });
+  };
+
+  const inspectMediaList = (node: unknown) => {
+    const list = Array.isArray(node) ? node : node ? [node] : [];
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      const type = String(obj["@_type"] ?? obj.type ?? "").toLowerCase();
+      const medium = String(obj["@_medium"] ?? obj.medium ?? "").toLowerCase();
+      const url = obj["@_url"] ?? obj.url;
+      if (type && !type.startsWith("image/")) continue;
+      if (medium && medium !== "image") continue;
+      if (!type && typeof url === "string" && /\.(mp3|m4a|mp4|wav|ogg|pdf)(?:$|\?)/i.test(url)) continue;
+      pushCandidate(url, obj["@_width"] ?? obj.width);
+    }
+  };
+
+  inspectMediaList(entry["media:content"]);
+  inspectMediaList(entry["media:thumbnail"]);
+  inspectMediaList(entry.enclosure);
+  const group = entry["media:group"] as Record<string, unknown> | undefined;
+  if (group && typeof group === "object") {
+    inspectMediaList(group["media:content"]);
+    inspectMediaList(group["media:thumbnail"]);
+  }
+
+  if (candidates.length) {
+    candidates.sort((a, b) => b.width - a.width);
+    return candidates[0].url;
+  }
+
+  // Fallback: first substantive <img> tag inside RSS description/content HTML.
+  const imgTags = rawHtml.match(/<img\b[^>]*>/gi) ?? [];
+  for (const tag of imgTags) {
+    const src = tag.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+    const w = Number(tag.match(/\bwidth=["']?(\d+)/i)?.[1] ?? 0);
+    const h = Number(tag.match(/\bheight=["']?(\d+)/i)?.[1] ?? 0);
+    if ((w > 0 && w < 80) || (h > 0 && h < 80)) continue;
+    if (src) pushCandidate(decodeEntities(src), w);
+  }
+  return candidates[0]?.url;
+}
+
+function isTrackingImage(url: string): boolean {
+  return /(?:pixel|beacon|tracker|feedburner|doubleclick|gravatar|emoji|spacer|1x1|blank\.gif|\.svg(?:$|\?))/i.test(url);
 }
 
 function headlineFrom(text: string): string {

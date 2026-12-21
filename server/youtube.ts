@@ -1,6 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import { Innertube, Log } from "youtubei.js";
-import { parseChapters } from "../src/lib/chapters.ts";
+import { normalizeChapters, parseChapters, toSeconds } from "../src/lib/chapters.ts";
 import type { ChannelFeed, ChannelHit, Chapter, Video } from "../src/lib/types.ts";
 import { cached, peekCached, putCached, remember } from "./cache.ts";
 import { getStoredChannelFeed, saveStoredChannelFeed, touchCatalogVideos, updateCatalogTranscript, upsertCatalogVideos } from "./db.ts";
@@ -14,6 +14,7 @@ const VIDEO_ID = /^[\w-]{11}$/;
 const FEED_TTL = 15 * 60_000;
 const FEED_SWR_MS = 24 * 60 * 60_000; // Serve stale channel feeds immediately up to 24h while refreshing in background
 const LENGTH_TTL = 24 * 60 * 60_000;
+const CHAPTERS_TTL = 24 * 60 * 60_000;
 const AVATAR_TTL = 24 * 60 * 60_000;
 const INNERTUBE_TIMEOUT_MS = 12_000;
 
@@ -370,6 +371,143 @@ async function fetchLength(videoId: string, userId?: string): Promise<number | n
     remember(`len:${videoId}`, LENGTH_TTL, seconds, "lengths");
     return seconds;
   }, userId ? { userId } : undefined);
+}
+
+function textOfYoutubeNode(value: unknown): string {
+  if (!value) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "object") {
+    const obj = value as { text?: unknown; toString?: () => string };
+    if (typeof obj.text === "string") return obj.text.trim();
+    if (typeof obj.toString === "function") {
+      const s = obj.toString();
+      if (s && s !== "[object Object]") return s.trim();
+    }
+  }
+  return "";
+}
+
+export type ChapterSource = "youtube" | "auto" | "description" | "none";
+
+/**
+ * Extract video chapters/sections from a youtubei.js `VideoInfo` response:
+ * 1. Structured player bar chapters (preferring creator chapters over auto-generated chapters)
+ * 2. Engagement panel MacroMarkersList / StructuredDescriptionContent cards
+ * 3. Description timestamp parsing fallback
+ */
+export function extractYoutubeChapters(
+  info: any,
+  fallbackDescription?: string,
+): { chapters: Chapter[]; source: ChapterSource } {
+  const duration = typeof info?.basic_info?.duration === "number" && info.basic_info.duration > 0 ? info.basic_info.duration : undefined;
+
+  // 1. Decorated player bar markers_map (has both DESCRIPTION_CHAPTERS and AUTO_CHAPTERS).
+  const markersMap: any[] = info?.player_overlays?.decorated_player_bar?.player_bar?.markers_map ?? [];
+  if (Array.isArray(markersMap) && markersMap.length) {
+    let creator: Chapter[] = [];
+    let auto: Chapter[] = [];
+    for (const marker of markersMap) {
+      const rawChapters: any[] = marker?.value?.chapters ?? [];
+      if (!Array.isArray(rawChapters) || !rawChapters.length) continue;
+      const parsed = normalizeChapters(
+        rawChapters
+          .map((ch): Chapter | null => {
+            const title = textOfYoutubeNode(ch?.title);
+            const ms = Number(ch?.time_range_start_millis);
+            if (!title || !Number.isFinite(ms) || ms < 0) return null;
+            return [Math.floor(ms / 1000), title];
+          })
+          .filter((x): x is Chapter => x !== null),
+        duration,
+      );
+      if (parsed.length < 2) continue;
+      const key = String(marker?.marker_key ?? "").toUpperCase();
+      if (key.includes("AUTO")) {
+        if (!auto.length) auto = parsed;
+      } else if (!creator.length) {
+        creator = parsed;
+      }
+    }
+    if (creator.length >= 2) return { chapters: creator, source: "youtube" };
+    if (auto.length >= 2) return { chapters: auto, source: "auto" };
+  }
+
+  // 2. Engagement panels (MacroMarkersList or StructuredDescriptionContent HorizontalCardList).
+  const panels: any[] = info?.engagement_panels ?? [];
+  if (Array.isArray(panels) && panels.length) {
+    const collectItems = (items: any[]): Chapter[] => {
+      const raw: Chapter[] = [];
+      for (const item of items) {
+        if (!item) continue;
+        const title = textOfYoutubeNode(item.title);
+        if (!title) continue;
+        const epSec = Number(item.on_tap_endpoint?.payload?.startTimeSeconds);
+        const timeText = textOfYoutubeNode(item.time_description);
+        const seconds = Number.isFinite(epSec) && epSec >= 0 ? epSec : timeText ? toSeconds(timeText) : Number.NaN;
+        if (!Number.isFinite(seconds)) continue;
+        raw.push([seconds, title]);
+      }
+      return normalizeChapters(raw, duration);
+    };
+
+    for (const panel of panels) {
+      const content = panel?.content;
+      if (!content) continue;
+      if (Array.isArray(content.contents)) {
+        const parsed = collectItems(content.contents);
+        if (parsed.length >= 2) return { chapters: parsed, source: "youtube" };
+      }
+      if (Array.isArray(content.items)) {
+        for (const section of content.items) {
+          if (Array.isArray(section?.cards)) {
+            const parsed = collectItems(section.cards);
+            if (parsed.length >= 2) return { chapters: parsed, source: "youtube" };
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Description timestamp parsing fallback (short_description or full secondary_info description).
+  const descriptions = [
+    typeof info?.basic_info?.short_description === "string" ? info.basic_info.short_description : "",
+    textOfYoutubeNode(info?.secondary_info?.description),
+    fallbackDescription ?? "",
+  ].filter(Boolean);
+
+  for (const desc of descriptions) {
+    const parsed = parseChapters(desc);
+    if (parsed.length >= 3) return { chapters: normalizeChapters(parsed, duration), source: "description" };
+  }
+
+  return { chapters: [], source: "none" };
+}
+
+/**
+ * Fetch and cache structured chapters/sections (creator chapters, YouTube auto-chapters,
+ * or description timestamps) for any video on demand.
+ */
+export async function getVideoChapters(
+  videoId: string,
+  userId?: string,
+): Promise<{ chapters: Chapter[]; source: ChapterSource; seconds: number | null }> {
+  if (!VIDEO_ID.test(videoId)) return { chapters: [], source: "none", seconds: null };
+  return cached(
+    `chapters:${videoId}`,
+    CHAPTERS_TTL,
+    async () =>
+      withYoutubeGate(async () => {
+        const info = await (await yt()).getInfo(videoId);
+        const seconds =
+          typeof info.basic_info?.duration === "number" && info.basic_info.duration > 0
+            ? info.basic_info.duration
+            : null;
+        if (seconds) remember(`len:${videoId}`, LENGTH_TTL, seconds, "lengths");
+        const extracted = extractYoutubeChapters(info);
+        return { ...extracted, seconds };
+      }, userId ? { userId } : undefined),
+    { namespace: "chapters", staleOnError: true, negativeTtlMs: 5 * 60_000 },
+  );
 }
 
 /**

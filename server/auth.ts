@@ -249,7 +249,12 @@ export function getSession(c: Context): SessionInfo | null {
 }
 
 function isMediaPath(path: string): boolean {
-  return path.startsWith("/api/audio/") || path.startsWith("/api/avatar/") || path === "/api/news/avatar";
+  return (
+    path.startsWith("/api/audio/") ||
+    path.startsWith("/api/avatar/") ||
+    path === "/api/news/avatar" ||
+    path === "/api/news/image"
+  );
 }
 
 export function isAuthenticated(c: Context): boolean {

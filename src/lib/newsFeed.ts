@@ -22,6 +22,7 @@ export function useNewsStatus(): Status {
 }
 
 let running: Promise<void> | null = null;
+let queuedRerun: { force: boolean } | null = null;
 let lastCheckedAt = 0;
 
 /**
@@ -29,7 +30,11 @@ let lastCheckedAt = 0;
  * (`/api/news/batch`), applying one atomic state update so daily brief clustering runs once instead of N times.
  */
 export function refreshNews(force = false): Promise<void> {
-  if (running) return running;
+  if (running) {
+    // Queue a single follow-up check so newly added sources or manual refreshes are never silently dropped.
+    queuedRerun = { force: Boolean(queuedRerun?.force || force) };
+    return running;
+  }
   const now = Date.now();
   const { newsSources, newsFeeds } = getState();
   const hasMissing = newsSources.some((s) => !newsFeeds[s.id]);
@@ -52,80 +57,88 @@ export function refreshNews(force = false): Promise<void> {
   for (let i = 0; i < due.length; i += BATCH_CHUNK) chunks.push(due.slice(i, i + BATCH_CHUNK));
 
   running = (async () => {
-    for (const chunk of chunks) {
-      try {
-        const res = await apiFetch("/api/news/batch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids: chunk.map((s) => s.id), force }),
-        });
-        if (!res.ok) throw new Error(String(res.status));
-        const data = (await res.json()) as { feeds: Record<string, NewsSourceFeed>; failed: string[] };
-        const received = data.feeds ?? {};
-        const receivedAt = Date.now();
-        if (Object.keys(received).length) {
-          setState((s) => {
-            const nextFeeds = { ...s.newsFeeds };
-            for (const [id, feed] of Object.entries(received)) {
-              nextFeeds[id] = { ...feed, fetchedAt: feed.fetchedAt || receivedAt };
-            }
-            const nextSources = s.newsSources.map((src) => {
-              const feed = received[src.id];
-              return feed
-                ? {
-                    ...src,
-                    title: feed.title || src.title,
-                    handle: feed.handle ?? src.handle,
-                    siteUrl: feed.siteUrl ?? src.siteUrl,
-                    avatar: feed.avatar ?? src.avatar,
-                  }
-                : src;
-            });
-            return { newsFeeds: nextFeeds, newsSources: nextSources };
+    try {
+      for (const chunk of chunks) {
+        try {
+          const res = await apiFetch("/api/news/batch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: chunk.map((s) => s.id), force }),
           });
-        }
-        for (const id of data.failed ?? []) {
-          failed.push(titleById.get(id) ?? id);
-        }
-      } catch {
-        // Fallback to per-source requests if batch endpoint fails transiently.
-        const queue = [...chunk];
-        const collected: Record<string, NewsSourceFeed> = {};
-        const worker = async () => {
-          for (let source = queue.shift(); source; source = queue.shift()) {
-            try {
-              const res = await apiFetch(`/api/news/source?id=${encodeURIComponent(source.id)}`, force ? { cache: "reload" } : undefined);
-              if (!res.ok) throw new Error(String(res.status));
-              const feed = (await res.json()) as NewsSourceFeed;
-              collected[feed.id] = { ...feed, fetchedAt: Date.now() };
-            } catch {
-              failed.push(source.title || source.id);
-            }
+          if (!res.ok) throw new Error(String(res.status));
+          const data = (await res.json()) as { feeds: Record<string, NewsSourceFeed>; failed: string[] };
+          const received = data.feeds ?? {};
+          const receivedAt = Date.now();
+          if (Object.keys(received).length) {
+            setState((s) => {
+              const nextFeeds = { ...s.newsFeeds };
+              for (const [id, feed] of Object.entries(received)) {
+                nextFeeds[id] = { ...feed, fetchedAt: feed.fetchedAt || receivedAt };
+              }
+              const nextSources = s.newsSources.map((src) => {
+                const feed = received[src.id];
+                return feed
+                  ? {
+                      ...src,
+                      title: feed.title || src.title,
+                      handle: feed.handle ?? src.handle,
+                      siteUrl: feed.siteUrl ?? src.siteUrl,
+                      avatar: feed.avatar ?? src.avatar,
+                    }
+                  : src;
+              });
+              return { newsFeeds: nextFeeds, newsSources: nextSources };
+            });
           }
-        };
-        await Promise.all(Array.from({ length: Math.min(PARALLEL_FALLBACK, chunk.length) }, worker));
-        if (Object.keys(collected).length) {
-          setState((s) => ({
-            newsFeeds: { ...s.newsFeeds, ...collected },
-            newsSources: s.newsSources.map((src) => {
-              const feed = collected[src.id];
-              return feed
-                ? {
-                    ...src,
-                    title: feed.title || src.title,
-                    handle: feed.handle ?? src.handle,
-                    siteUrl: feed.siteUrl ?? src.siteUrl,
-                    avatar: feed.avatar ?? src.avatar,
-                  }
-                : src;
-            }),
-          }));
+          for (const id of data.failed ?? []) {
+            failed.push(titleById.get(id) ?? id);
+          }
+        } catch {
+          // Fallback to per-source requests if batch endpoint fails transiently.
+          const queue = [...chunk];
+          const collected: Record<string, NewsSourceFeed> = {};
+          const worker = async () => {
+            for (let source = queue.shift(); source; source = queue.shift()) {
+              try {
+                const res = await apiFetch(`/api/news/source?id=${encodeURIComponent(source.id)}`, force ? { cache: "reload" } : undefined);
+                if (!res.ok) throw new Error(String(res.status));
+                const feed = (await res.json()) as NewsSourceFeed;
+                collected[feed.id] = { ...feed, fetchedAt: Date.now() };
+              } catch {
+                failed.push(source.title || source.id);
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(PARALLEL_FALLBACK, chunk.length) }, worker));
+          if (Object.keys(collected).length) {
+            setState((s) => ({
+              newsFeeds: { ...s.newsFeeds, ...collected },
+              newsSources: s.newsSources.map((src) => {
+                const feed = collected[src.id];
+                return feed
+                  ? {
+                      ...src,
+                      title: feed.title || src.title,
+                      handle: feed.handle ?? src.handle,
+                      siteUrl: feed.siteUrl ?? src.siteUrl,
+                      avatar: feed.avatar ?? src.avatar,
+                    }
+                  : src;
+              }),
+            }));
+          }
         }
+        setStatus({ pending: Math.max(0, status.pending - chunk.length) });
       }
-      setStatus({ pending: Math.max(0, status.pending - chunk.length) });
+      setStatus({ pending: 0, failed });
+    } finally {
+      running = null;
+      const rerun = queuedRerun;
+      queuedRerun = null;
+      if (rerun) {
+        refreshNews(rerun.force).catch(() => {});
+      }
     }
-    setStatus({ pending: 0, failed });
-    running = null;
   })();
   return running;
 }

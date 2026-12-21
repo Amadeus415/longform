@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { app } from "../server/app";
 import { clearAllCaches } from "../server/cache";
 import { resetDbForTests, saveStoredNewsFeed } from "../server/db";
-import { isSafeHttpUrl, parseSourceId, parseXmlFeed, stripHtml } from "../server/news";
-import { buildDailyBrief, canonicalizeUrl } from "../src/lib/brief";
+import { cleanRssText, cleanSocialText, isSafeHttpUrl, parseSourceId, parseXmlFeed, stripHtml } from "../server/news";
+import { balanceBySource, buildDailyBrief, canonicalizeUrl, classifyNewsTopic } from "../src/lib/brief";
 import { parseOpml } from "../src/lib/newsFeed";
 import { applyNewsRules, DEFAULT_NEWS_RULES, describeNewsChanges, judgeNews, normalizeNewsRules, type NewsRules } from "../src/lib/newsFilter";
 import type { NewsItem } from "../src/lib/types";
@@ -228,6 +228,53 @@ describe("server news parsers & OPML", () => {
     const data = JSON.parse(decoded) as { feeds: Record<string, { items: NewsItem[] }>; failed: string[] };
     expect(data.feeds["hn:front_page"]?.items).toHaveLength(15);
     expect(data.failed).toEqual([]);
+  });
+
+  it("balances high-volume wire sources and classifies editorial topics", () => {
+    const flood = [
+      item({ id: "r1", sourceId: "bsky:reuters.com", sourceTitle: "Reuters", title: "Wire flash one on global shipping", published: "2026-11-22T17:55:00Z" }),
+      item({ id: "r2", sourceId: "bsky:reuters.com", sourceTitle: "Reuters", title: "Wire flash two on domestic politics", published: "2026-11-22T17:50:00Z" }),
+      item({ id: "r3", sourceId: "bsky:reuters.com", sourceTitle: "Reuters", title: "Wire flash three on sports playoffs", published: "2026-11-22T17:45:00Z" }),
+      item({ id: "q1", sourceId: "rss:https://www.quantamagazine.org/feed/", sourceTitle: "Quanta Magazine", title: "Why quantum physics equations rhyme across dimensions", published: "2026-11-22T17:30:00Z" }),
+      item({ id: "t1", sourceId: "bsky:theverge.com", sourceTitle: "The Verge", title: "OpenAI launches faster reasoning model for developers", published: "2026-11-22T17:20:00Z" }),
+    ];
+    const balanced = balanceBySource(flood);
+    // First three slots should come from three distinct sources rather than 3 consecutive Reuters items.
+    expect(new Set(balanced.slice(0, 3).map((i) => i.sourceId)).size).toBe(3);
+
+    expect(classifyNewsTopic([flood[3]])).toBe("science");
+    expect(classifyNewsTopic([flood[4]])).toBe("tech");
+    expect(classifyNewsTopic([item({ title: "Federal Reserve holds interest rates steady" })])).toBe("business");
+  });
+
+  it("extracts RSS editorial images, cleans social URLs & RSS boilerplate, and guards /api/news/image", async () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
+        <title>Science Desk</title>
+        <link>https://example.com</link>
+        <item>
+          <guid>img-1</guid>
+          <title>New Telescope Captures Deep Field</title>
+          <link>https://example.com/deep-field</link>
+          <description><![CDATA[<p>Astronomers revealed crisp infrared spectra. The post New Telescope Captures Deep Field appeared first on Science Desk.</p>]]></description>
+          <media:thumbnail url="https://example.com/small.jpg" width="240" />
+          <media:thumbnail url="https://example.com/large.jpg" width="1200" />
+          <pubDate>Sun, 22 Nov 2026 15:00:00 GMT</pubDate>
+        </item>
+      </channel></rss>`;
+    const parsed = parseXmlFeed(xml, "rss:https://example.com/rss", "https://example.com/rss");
+    expect(parsed.items[0].image).toBe("https://example.com/large.jpg");
+    expect(parsed.items[0].text).toBe("Astronomers revealed crisp infrared spectra.");
+
+    expect(cleanSocialText("Markets rise on cooling inflation reut.rs/4jS9A7j")).toBe("Markets rise on cooling inflation");
+    expect(cleanSocialText("Deep dive into chips. Read more: www.theverge.com/features/123")).toBe("Deep dive into chips.");
+    expect(cleanRssText("Great overview. The post Great overview appeared first on Example Blog.")).toBe("Great overview.");
+
+    // /api/news/image rejects invalid sources and unknown items cleanly without proxying arbitrary URLs.
+    const badSource = await app.request("/api/news/image?source=invalid&item=1");
+    expect(badSource.status).toBe(400);
+    const missingItem = await app.request("/api/news/image?source=hn:front_page&item=does-not-exist");
+    expect(missingItem.status).toBe(404);
   });
 
   it("clusters 600 news items quickly via the inverted token index", () => {

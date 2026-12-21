@@ -13,7 +13,7 @@ type PoolConfig = {
   maxEntries: number;
 };
 
-export type CacheNamespace = "feeds" | "avatars" | "discover" | "search" | "audio" | "lengths" | "default";
+export type CacheNamespace = "feeds" | "avatars" | "discover" | "search" | "audio" | "lengths" | "chapters" | "default";
 
 const POOL_LIMITS: Record<CacheNamespace, PoolConfig> = {
   feeds: { maxEntries: 4_000 },
@@ -22,6 +22,7 @@ const POOL_LIMITS: Record<CacheNamespace, PoolConfig> = {
   search: { maxEntries: 1_000 },
   audio: { maxEntries: 1_000 },
   lengths: { maxEntries: 10_000 },
+  chapters: { maxEntries: 4_000 },
   default: { maxEntries: 2_000 },
 };
 
@@ -45,6 +46,7 @@ function namespaceForKey(key: string): CacheNamespace {
   if (key.startsWith("find:")) return "search";
   if (key.startsWith("audio:")) return "audio";
   if (key.startsWith("len:")) return "lengths";
+  if (key.startsWith("chapters:")) return "chapters";
   return "default";
 }
 

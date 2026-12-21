@@ -45,9 +45,9 @@ import {
 } from "./db.ts";
 import { canSaveUserYoutubeCookie, getDiscoverCookieStatus, getDiscoverFeed, normalizeYoutubeCookie } from "./discover.ts";
 import { geminiModel, getJudgeStatus, judgeVideos, type JudgeCandidate } from "./judge.ts";
-import { findNewsSources, getNewsAvatarImage, getNewsSourceFeed, parseSourceId } from "./news.ts";
+import { findNewsSources, getNewsAvatarImage, getNewsItemImage, getNewsSourceFeed, parseSourceId } from "./news.ts";
 import { checkRateLimit } from "./ratelimit.ts";
-import { fetchAuthoritativeVideo, findChannels, getAvatarImage, getChannelFeed, isChannelId, isVideoId } from "./youtube.ts";
+import { fetchAuthoritativeVideo, findChannels, getAvatarImage, getChannelFeed, getVideoChapters, isChannelId, isVideoId } from "./youtube.ts";
 import { CANONICAL_RUBRIC_VERSION, isDefaultPrompt, judgmentKey } from "../src/lib/filter.ts";
 import { sanitizeRatingsMap } from "../src/lib/ratings.ts";
 import type { ChannelFeed, LlmJudgment, NewsSourceFeed, SyncTombstones } from "../src/lib/types.ts";
@@ -579,6 +579,25 @@ app.get("/api/channels/find", async (c) => {
   }
 });
 
+/** Fetch structured YouTube chapters / auto-sections for any video (cached 24h on server). */
+app.get("/api/video/:id/chapters", async (c) => {
+  const limited = enforceRateLimit(c, "video-chapters", 90, 15 * 60_000);
+  if (limited) return limited;
+  const id = c.req.param("id");
+  if (!isVideoId(id)) return c.json({ error: "Not a valid YouTube video ID" }, 400);
+  try {
+    const result = await getVideoChapters(id, activeUserId(c));
+    c.header(
+      "Cache-Control",
+      isAuthEnabled() ? "private, max-age=3600" : "public, max-age=3600, stale-while-revalidate=86400",
+    );
+    return c.json(result);
+  } catch (error) {
+    console.error(`[chapters] ${id}: ${(error as Error).message}`);
+    return c.json({ chapters: [], source: "none", seconds: null });
+  }
+});
+
 /** Look up any single YouTube video by ID so pasted YouTube links play distraction-free inside Longform. */
 app.get("/api/video/:id", async (c) => {
   const limited = enforceRateLimit(c, "video-lookup", 30, 15 * 60_000);
@@ -808,6 +827,17 @@ app.get("/api/news/avatar", async (c) => {
   const id = c.req.query("id") ?? "";
   if (!parseSourceId(id)) return c.body(null, 400);
   const image = await getNewsAvatarImage(id).catch(() => null);
+  if (!image) return c.body(null, 404);
+  return avatarResponse(c, image);
+});
+
+app.get("/api/news/image", async (c) => {
+  const limited = enforceRateLimit(c, "news-image", 300, 15 * 60_000);
+  if (limited) return limited;
+  const source = c.req.query("source") ?? "";
+  const item = c.req.query("item") ?? "";
+  if (!parseSourceId(source) || !item) return c.body(null, 400);
+  const image = await getNewsItemImage(source, item).catch(() => null);
   if (!image) return c.body(null, 404);
   return avatarResponse(c, image);
 });
