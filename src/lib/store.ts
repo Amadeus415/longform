@@ -306,50 +306,51 @@ export function useStore<T = State>(select: (s: State) => T = (s) => s as T): T 
   );
 }
 
-// ---------- video rules ----------
+// ---------- rules (videos and news), kept as a history you can restore ----------
 
-export function currentRules(s: State = state): Rules {
+const SAME_EDIT_MS = 10 * 60_000;
+
+/**
+ * Rules apply the moment you change them, so a few taps in a row count as one edit: they update the
+ * latest version instead of adding one each. Restoring (which passes a note) always adds a version.
+ * Returns null when nothing changed.
+ */
+function nextHistory<R, V extends { v: number; at: number; rules: R; changes: string[]; note?: string }>(
+  history: V[],
+  rules: R,
+  describe: (before: R, after: R) => string[],
+  note?: string,
+): V[] | null {
+  const latest = history[history.length - 1];
+  const changes = describe(latest.rules, rules);
+  if (!changes.length) return null;
+  const at = Date.now();
+  const before = history[history.length - 2];
+  if (!note && before && at - latest.at < SAME_EDIT_MS) {
+    const net = describe(before.rules, rules);
+    // Undoing an edit keeps its (now empty) version, because sync trusts the history with the newest entry.
+    const entry = { v: latest.v, at, rules, changes: net.length ? net : [`Same as v${before.v}`] } as V;
+    return [...history.slice(0, -1), entry];
+  }
+  return [...history, { v: latest.v + 1, at, rules, changes, ...(note ? { note } : {}) } as V];
+}
+
+export function currentRules(s: Pick<State, "history"> = state): Rules {
   return s.history[s.history.length - 1].rules;
 }
 
-/** Save a new version of the rules. Returns false when nothing changed. */
-export function commitRules(next: Rules, note?: string): boolean {
-  const rules = normalizeRules(next);
-  const changes = describeChanges(currentRules(), rules);
-  if (!changes.length) return false;
-  setState((s) => ({
-    history: [...s.history, { v: s.history[s.history.length - 1].v + 1, at: Date.now(), rules, changes, note: note?.trim() || undefined }],
-  }));
-  return true;
+export function commitRules(next: Rules, note?: string): void {
+  const history = nextHistory(state.history, normalizeRules(next), describeChanges, note);
+  if (history) setState({ history });
 }
 
-export function restoreVersion(v: number): void {
-  const version = state.history.find((h) => h.v === v);
-  if (version) commitRules(version.rules, `Restored v${v}`);
-}
-
-// ---------- news rules ----------
-
-export function currentNewsRules(s: State = state): NewsRules {
+export function currentNewsRules(s: Pick<State, "newsHistory"> = state): NewsRules {
   return s.newsHistory[s.newsHistory.length - 1].rules;
 }
 
-export function commitNewsRules(next: NewsRules, note?: string): boolean {
-  const rules = normalizeNewsRules(next);
-  const changes = describeNewsChanges(currentNewsRules(), rules);
-  if (!changes.length) return false;
-  setState((s) => ({
-    newsHistory: [
-      ...s.newsHistory,
-      { v: s.newsHistory[s.newsHistory.length - 1].v + 1, at: Date.now(), rules, changes, note: note?.trim() || undefined },
-    ],
-  }));
-  return true;
-}
-
-export function restoreNewsVersion(v: number): void {
-  const version = state.newsHistory.find((h) => h.v === v);
-  if (version) commitNewsRules(version.rules, `Restored v${v}`);
+export function commitNewsRules(next: NewsRules, note?: string): void {
+  const newsHistory = nextHistory(state.newsHistory, normalizeNewsRules(next), describeNewsChanges, note);
+  if (newsHistory) setState({ newsHistory });
 }
 
 // ---------- channels (with deletion tombstones) ----------
