@@ -453,7 +453,7 @@ async function pushProgressPatch(): Promise<void> {
   }
 }
 
-export async function pushStateNow(): Promise<void> {
+async function pushStateNow(): Promise<void> {
   if (!active) return;
   clearTimeout(pushTimer);
   pushTimer = undefined;

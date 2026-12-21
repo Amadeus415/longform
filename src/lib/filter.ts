@@ -9,7 +9,7 @@ import type { LlmJudgment, PersonalScore, Video, VideoRating } from "./types";
 //      including while server status is still loading (`judgeAvailable === null`).
 //    - Followed channels default to untouched unless you opt into AI filtering for "all" videos.
 
-export type LlmJudgeScope = "discover" | "all";
+type LlmJudgeScope = "discover" | "all";
 
 export type LlmJudgeRules = {
   /** Whether the LLM educational judge is enabled. */
@@ -54,7 +54,7 @@ export const CANONICAL_RUBRIC_VERSION = "canonical:v2";
 export const DEFAULT_LLM_PROMPT =
   "Keep genuinely educational, insightful, technical, scientific, historical, business, or deeply informative videos (including concise 4–19 min explainers). Hide brainrot, ragebait, celebrity/influencer drama, shallow listicles, clickbait stunts, and mindless entertainment.";
 
-export const DEFAULT_LLM_RULES: LlmJudgeRules = {
+const DEFAULT_LLM_RULES: LlmJudgeRules = {
   enabled: true,
   minScore: 6,
   hideBrainrot: true,
@@ -69,7 +69,7 @@ export const DEFAULT_LLM_RULES: LlmJudgeRules = {
  * "ASMR and the science of tingles", "Unboxing the James Webb mirror design",
  * or "The prank that fooled Victorian London".
  */
-export const DEFAULT_HIDE_WORDS: string[] = [
+const DEFAULT_HIDE_WORDS: string[] = [
   "#shorts",
   "reaction video",
   "mukbang",
@@ -131,8 +131,6 @@ export type Context = {
   judgeAvailable?: boolean | null;
   /** Fail-closed for unjudged Discover videos when AI judge is enabled (default true). */
   failClosedDiscover?: boolean;
-  /** Only set true during unsaved custom-prompt draft previews in Algorithm.tsx. */
-  allowCanonicalFallback?: boolean;
 };
 
 export type Hidden = {
@@ -175,25 +173,16 @@ export function judgmentKey(videoId: string, hash: string): string {
 
 /**
  * Look up a video's judgment for the active rubric.
- * Strictly matches `rubricHash(rules.llm.prompt)` so custom rubrics are NEVER shadowed by canonical scores
- * (pass `allowCanonicalFallback = true` ONLY when rendering an unsaved custom-prompt preview).
+ * Strictly matches `rubricHash(rules.llm.prompt)` so custom rubrics are NEVER shadowed by canonical scores.
  */
 export function lookupJudgment(
   videoId: string,
   rules: Rules,
   judgments?: Readonly<Record<string, LlmJudgment>>,
-  allowCanonicalFallback = false,
 ): LlmJudgment | undefined {
   if (!judgments) return undefined;
   const hash = rubricHash(rules.llm.prompt);
-  const exact =
-    judgments[judgmentKey(videoId, hash)] ??
-    (judgments[videoId]?.rubricHash === hash ? judgments[videoId] : undefined);
-  if (exact) return exact;
-  if (allowCanonicalFallback) {
-    return judgments[judgmentKey(videoId, CANONICAL_RUBRIC_VERSION)];
-  }
-  return undefined;
+  return judgments[judgmentKey(videoId, hash)] ?? (judgments[videoId]?.rubricHash === hash ? judgments[videoId] : undefined);
 }
 
 /** Whether a video should be evaluated by the LLM judge under the current rules. */
@@ -258,7 +247,7 @@ export function judge(video: Video, rules: Rules, context: Context): Verdict {
   const shouldJudge = needsLlmJudge(video, rules);
 
   if (shouldJudge) {
-    const j = lookupJudgment(video.id, rules, context.judgments, Boolean(context.allowCanonicalFallback));
+    const j = lookupJudgment(video.id, rules, context.judgments);
     if (j) {
       const profile = context.tasteProfile ?? buildTasteProfile(context.ratings);
       const directRating = context.ratings?.[video.id];
@@ -344,15 +333,12 @@ export type ApplyResult = {
   shown: Video[];
   hidden: Hidden[];
   pending: Hidden[];
-  /** Number of additional videos per channel trimmed by `maxPerChannel`. */
-  channelOverflow: Record<string, number>;
 };
 
 export function applyRules(videos: Video[], rules: Rules, context: Context): ApplyResult {
   const shown: Video[] = [];
   const hidden: Hidden[] = [];
   const pending: Hidden[] = [];
-  const channelOverflow: Record<string, number> = {};
   const seen = new Set<string>();
   const channelCounts = new Map<string, number>();
 
@@ -376,7 +362,6 @@ export function applyRules(videos: Video[], rules: Rules, context: Context): App
         const chKey = video.channelId || video.channel || video.id;
         const count = channelCounts.get(chKey) ?? 0;
         if (count >= rules.maxPerChannel) {
-          channelOverflow[chKey] = (channelOverflow[chKey] ?? 0) + 1;
           hidden.push({
             video,
             rule: "channelCap",
@@ -401,7 +386,7 @@ export function applyRules(videos: Video[], rules: Rules, context: Context): App
       });
     }
   }
-  return { shown, hidden, pending, channelOverflow };
+  return { shown, hidden, pending };
 }
 
 /**

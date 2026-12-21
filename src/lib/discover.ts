@@ -13,15 +13,8 @@ const RETRY_COOLDOWN_MS = 6_000;
 export type DiscoverStatus = {
   loading: boolean;
   error: string | null;
-  hasCookie: boolean;
-  cookieSource: "user" | "env" | "none";
-  canSaveCookie: boolean;
   judgeAvailable: boolean | null;
-  judgeModel: string;
-  judgeBudgetRemaining: number | null;
-  userBudgetRemaining: number | null;
   judging: boolean;
-  judgeRemaining: number;
   judgeError: string | null;
   /** Incremented whenever judge retries exhaust or settle so finite Discover editions seal immediately. */
   judgeSettledVersion: number;
@@ -30,15 +23,8 @@ export type DiscoverStatus = {
 let status: DiscoverStatus = {
   loading: false,
   error: null,
-  hasCookie: false,
-  cookieSource: "none",
-  canSaveCookie: false,
   judgeAvailable: null,
-  judgeModel: "gemini-3.5-flash-lite",
-  judgeBudgetRemaining: null,
-  userBudgetRemaining: null,
   judging: false,
-  judgeRemaining: 0,
   judgeError: null,
   judgeSettledVersion: 0,
 };
@@ -63,20 +49,8 @@ export async function refreshDiscoverStatus(force = false): Promise<void> {
       statusLoaded = false;
       return;
     }
-    const data = (await res.json()) as {
-      hasCookie?: boolean;
-      source?: "user" | "env" | "none";
-      canSaveCookie?: boolean;
-      judge?: { available?: boolean; model?: string; budgetRemaining?: number };
-    };
-    setStatus({
-      hasCookie: Boolean(data.hasCookie),
-      cookieSource: data.source ?? "none",
-      canSaveCookie: Boolean(data.canSaveCookie),
-      judgeAvailable: typeof data.judge?.available === "boolean" ? data.judge.available : null,
-      judgeModel: data.judge?.model || status.judgeModel,
-      judgeBudgetRemaining: typeof data.judge?.budgetRemaining === "number" ? data.judge.budgetRemaining : null,
-    });
+    const data = (await res.json()) as { judge?: { available?: boolean } };
+    setStatus({ judgeAvailable: typeof data.judge?.available === "boolean" ? data.judge.available : null });
   } catch {
     statusLoaded = false;
   }
@@ -137,7 +111,7 @@ function pickSeeds(): { id: string; channel?: string; title?: string }[] {
 /**
  * Calm Daily Discover Edition:
  * Fetches at most once per calendar day (anti-slot-machine).
- * Pass `force = true` only when connecting/disconnecting a cookie or when today's edition is empty.
+ * Pass `force = true` only when Discover is switched on or when today's edition is empty.
  */
 export function refreshDiscover(force = false): Promise<void> {
   if (discoverInflight) return discoverInflight;
@@ -152,10 +126,6 @@ export function refreshDiscover(force = false): Promise<void> {
   }
 
   const seeds = pickSeeds();
-  if (!seeds.length && !status.hasCookie && !force) {
-    refreshDiscoverStatus().catch(() => {});
-  }
-
   const excludeChannelIds = [...new Set([...channels.map((c) => c.id), ...blockedChannels.map((c) => c.id)])];
   const excludeChannelNames = [...new Set([...channels.map((c) => c.title), ...blockedChannels.map((c) => c.title)].filter(Boolean))];
 
@@ -174,12 +144,7 @@ export function refreshDiscover(force = false): Promise<void> {
       const feed = (await res.json()) as DiscoverFeed;
       // Clear any previous day's locked edition IDs when starting today's edition.
       setState({ discover: { ...feed, editionDay: today, lockedEditionIds: undefined } });
-      setStatus({
-        loading: false,
-        error: null,
-        hasCookie: feed.hasCookie,
-        cookieSource: feed.cookieSource ?? (feed.hasCookie ? "env" : "none"),
-      });
+      setStatus({ loading: false, error: null });
     } catch (error) {
       setStatus({ loading: false, error: (error as Error).message });
     } finally {
@@ -188,34 +153,6 @@ export function refreshDiscover(force = false): Promise<void> {
   })();
 
   return discoverInflight;
-}
-
-export async function saveYoutubeCookie(cookie: string): Promise<{ ok: boolean; error?: string }> {
-  try {
-    const res = await apiFetch("/api/discover/cookie", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cookie }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; hasCookie?: boolean; source?: "user" | "env" | "none" };
-    if (!res.ok) return { ok: false, error: data.error || "Could not save cookie." };
-    setStatus({ hasCookie: Boolean(data.hasCookie), cookieSource: data.source ?? "user" });
-    refreshDiscover(true).catch(() => {});
-    return { ok: true };
-  } catch {
-    return { ok: false, error: "Could not reach server." };
-  }
-}
-
-export async function clearYoutubeCookie(): Promise<void> {
-  try {
-    const res = await apiFetch("/api/discover/cookie", { method: "DELETE" });
-    if (res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { hasCookie?: boolean; source?: "user" | "env" | "none" };
-      setStatus({ hasCookie: Boolean(data.hasCookie), cookieSource: data.source ?? "none" });
-      refreshDiscover(true).catch(() => {});
-    }
-  } catch {}
 }
 
 // ---------- Gemini LLM judge client (drains all unjudged survivors with retry on omissions) ----------
@@ -280,7 +217,7 @@ export function judgeFeedVideos(videos: Video[], rules: Rules, force = false): P
   if (!allCandidates.length) return Promise.resolve();
 
   const hash = rubricHash(rules.llm.prompt);
-  setStatus({ judging: true, judgeRemaining: allCandidates.length, judgeError: null });
+  setStatus({ judging: true, judgeError: null });
 
   judgeInflight = (async () => {
     let remaining = [...allCandidates];
@@ -292,7 +229,6 @@ export function judgeFeedVideos(videos: Video[], rules: Rules, force = false): P
         rounds++;
         const batch = remaining.slice(0, JUDGE_BATCH_REQUEST_LIMIT);
         remaining = remaining.slice(JUDGE_BATCH_REQUEST_LIMIT);
-        setStatus({ judging: true, judgeRemaining: batch.length + remaining.length });
 
         const now = Date.now();
         for (const c of batch) {
@@ -323,7 +259,6 @@ export function judgeFeedVideos(videos: Video[], rules: Rules, force = false): P
 
         const data = (await res.json()) as {
           available: boolean;
-          model: string;
           judgments: Record<string, LlmJudgment>;
           budgetRemaining?: number;
           userBudgetRemaining?: number;
@@ -350,13 +285,7 @@ export function judgeFeedVideos(videos: Video[], rules: Rules, force = false): P
           }
         }
 
-        setStatus({
-          judgeAvailable: data.available,
-          judgeModel: data.model || status.judgeModel,
-          judgeBudgetRemaining: typeof data.budgetRemaining === "number" ? data.budgetRemaining : status.judgeBudgetRemaining,
-          userBudgetRemaining: typeof data.userBudgetRemaining === "number" ? data.userBudgetRemaining : status.userBudgetRemaining,
-          judgeError: data.error ?? null,
-        });
+        setStatus({ judgeAvailable: data.available, judgeError: data.error ?? null });
 
         if (!data.available) {
           attemptState.clear();
@@ -371,7 +300,7 @@ export function judgeFeedVideos(videos: Video[], rules: Rules, force = false): P
     } catch (error) {
       setStatus({ judgeError: (error as Error).message });
     } finally {
-      setStatus({ judging: false, judgeRemaining: 0, judgeSettledVersion: status.judgeSettledVersion + 1 });
+      setStatus({ judging: false, judgeSettledVersion: status.judgeSettledVersion + 1 });
       judgeInflight = null;
       if (queuedRun) {
         const next = queuedRun;

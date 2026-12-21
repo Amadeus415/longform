@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchChannelPage } from "../lib/feed";
-import { lookupJudgment } from "../lib/filter";
-import { goBack, intent } from "../lib/nav";
+import { clock, lookupJudgment } from "../lib/filter";
+import { intent } from "../lib/nav";
 import { play, usePlayer } from "../lib/player";
 import { currentRules, useStore } from "../lib/store";
 import type { ChannelPage } from "../lib/types";
 import { follow, openVideoActions, unfollow } from "./actions";
-import { clockLong } from "./Feed";
-import { Avatar, Frame, Icon, ago, span } from "./ui";
+import { Avatar, BackBar, Frame, Icon, ago, span } from "./ui";
 
 /** Every episode from one channel, newest first. Your algorithm's rules don't apply here: you asked to see it all. */
 export function Channel({ id }: { id: string }) {
@@ -16,8 +15,8 @@ export function Channel({ id }: { id: string }) {
   const progress = useStore((s) => s.progress);
   const frames = useStore((s) => s.settings.frames);
   const judgments = useStore((s) => s.judgments);
-  const history = useStore((s) => s.history);
-  const nowPlaying = usePlayer((p) => p.video?.id ?? null);
+  const rules = useStore(currentRules);
+  const nowPlaying = usePlayer((p) => (p.playing && p.video ? p.video.id : null));
   const [openedAs] = useState(intent.channelTitle);
   const [pages, setPages] = useState<ChannelPage[]>([]);
   const [status, setStatus] = useState<"loading" | "idle" | "failed">("loading");
@@ -53,9 +52,7 @@ export function Channel({ id }: { id: string }) {
 
   return (
     <div className="view">
-      <div className="back-bar">
-        <button className="btn-back" onClick={goBack}><Icon name="left" size={22} /> Back</button>
-      </div>
+      <BackBar />
 
       <div className="narrow">
         <header className="channel-head">
@@ -81,7 +78,7 @@ export function Channel({ id }: { id: string }) {
                   {frames && (
                     <div className="media">
                       <Frame id={video.id} size="medium" />
-                      {video.seconds && <span className="badge">{clockLong(video.seconds)}</span>}
+                      {video.seconds && <span className="badge">{clock(video.seconds)}</span>}
                       {fraction > 0 && <div className="progress"><span style={{ width: `${fraction * 100}%` }} /></div>}
                     </div>
                   )}
@@ -97,7 +94,7 @@ export function Channel({ id }: { id: string }) {
                 </button>
                 <button
                   className="icon-btn"
-                  onClick={() => openVideoActions(video, lookupJudgment(video.id, currentRules({ history } as never), judgments))}
+                  onClick={() => openVideoActions(video, lookupJudgment(video.id, rules, judgments))}
                   aria-label={`More actions for ${video.title}`}
                 >
                   <Icon name="more" size={20} />

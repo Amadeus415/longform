@@ -23,7 +23,7 @@ export function onUnauthorized(listener: () => void): () => void {
 }
 
 /** Normalize user-entered server URLs (e.g., "longform.up.railway.app" -> "https://longform.up.railway.app"). */
-export function normalizeServerUrl(raw: string): string {
+function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
@@ -118,10 +118,6 @@ export async function refreshMediaTokenIfStale(force = false): Promise<void> {
       await setAuthTokens({ mediaToken: data.mediaToken });
     }
   } catch {}
-}
-
-export function hasAuthToken(): boolean {
-  return Boolean(authToken);
 }
 
 export function apiUrl(path: string): string {

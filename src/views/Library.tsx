@@ -1,31 +1,23 @@
-import { useMemo, useRef, useState } from "react";
-import { useDiscoverStatus } from "../lib/discover";
+import { useMemo, useRef } from "react";
 import { refreshFeeds } from "../lib/feed";
 import { navigate } from "../lib/nav";
-import { exportTextFile, isNative, openExternalUrl } from "../lib/native";
+import { exportTextFile, openExternalUrl } from "../lib/native";
 import { refreshNews } from "../lib/newsFeed";
 import { play } from "../lib/player";
-import { summarizeRatings } from "../lib/ratings";
-import { currentRules, dayKey, exportData, importData, updateSettings, useStore } from "../lib/store";
+import { dayKey, exportData, importData, updateSettings, useStore } from "../lib/store";
 import { pullAndSync, useSyncStatus } from "../lib/sync";
 import { toVideo } from "../lib/useFeed";
-import { RatingsInsightsSheet } from "./Rating";
 import { Avatar, Frame, Icon, NewsAvatar, REPO_URL, Segmented, Toggle, ago, span, toast } from "./ui";
 
+/** What you follow and played, your settings, and your data. */
 export function Library({
-  authProtected = false,
-  authEmail,
-  authName,
-  syncEnabled = false,
-  serverUrl = "",
+  account,
+  serverUrl,
   onSignOut,
   onChangeServer,
 }: {
-  authProtected?: boolean;
-  authEmail?: string;
-  authName?: string;
-  syncEnabled?: boolean;
-  serverUrl?: string;
+  account?: string;
+  serverUrl: string;
   onSignOut?: () => void;
   onChangeServer?: () => void;
 }) {
@@ -33,31 +25,19 @@ export function Library({
   const channels = useStore((s) => s.channels);
   const newsSources = useStore((s) => s.newsSources);
   const progress = useStore((s) => s.progress);
-  const ratings = useStore((s) => s.ratings);
-  const ratingsSummary = useMemo(() => summarizeRatings(ratings), [ratings]);
-  const [showRatings, setShowRatings] = useState(false);
-  const history = useStore((s) => s.history);
-  const rules = currentRules({ history } as never);
-  const discoverStatus = useDiscoverStatus();
+  const rated = useStore((s) => Object.keys(s.ratings).length);
   const sync = useSyncStatus();
   const backup = useRef<HTMLInputElement>(null);
   const recent = useMemo(() => Object.values(progress).sort((a, b) => b.at - a.at).slice(0, 12), [progress]);
-  const native = isNative();
 
-  const hostLabel = (() => {
-    try {
-      return serverUrl ? new URL(serverUrl).host : "";
-    } catch {
-      return serverUrl;
-    }
-  })();
-
-  const syncSubtitle = (() => {
-    if (sync.state === "syncing") return "Syncing…";
-    if (sync.state === "offline" || sync.state === "error") return sync.error || "Sync paused";
-    if (sync.lastSyncedAt) return `Synced ${ago(new Date(sync.lastSyncedAt).toISOString()).toLowerCase()}`;
-    return "Tap to sync across your devices";
-  })();
+  const synced =
+    sync.state === "syncing"
+      ? "Syncing…"
+      : sync.state === "offline" || sync.state === "error"
+        ? sync.error || "Sync paused"
+        : sync.lastSyncedAt
+          ? `Synced ${ago(new Date(sync.lastSyncedAt).toISOString()).toLowerCase()}`
+          : "Tap to sync";
 
   return (
     <div className="view">
@@ -84,142 +64,92 @@ export function Library({
       )}
 
       <div className="narrow">
-        <Week />
-        <div className="section-head"><h2>Following</h2></div>
         <div className="group">
           <button className="row" onClick={() => navigate("library/channels")}>
-            <span className="label">Channels<small>{channels.length ? `${channels.length} YouTube channels` : "Add the channels you trust"}</small></span>
+            <span className="label">Channels<small>{channels.length ? `Following ${channels.length}` : "Follow the channels you trust"}</small></span>
             <span className="stack-avatars">
               {channels.slice(0, 4).map((c) => <Avatar key={c.id} id={c.id} title={c.title} size={28} />)}
             </span>
             <span className="chev"><Icon name="right" size={18} /></span>
           </button>
           <button className="row" onClick={() => navigate("library/sources")}>
-            <span className="label">News sources<small>{newsSources.length ? `${newsSources.length} Bluesky, RSS & HN sources` : "Build your zero-cost daily brief"}</small></span>
+            <span className="label">News sources<small>{newsSources.length ? `Following ${newsSources.length}` : "Blogs, newspapers, and Bluesky accounts"}</small></span>
             <span className="stack-avatars">
-              {newsSources.slice(0, 4).map((s) => <NewsAvatar key={s.id} id={s.id} title={s.title} src={s.avatar} size={28} />)}
+              {newsSources.slice(0, 4).map((s) => <NewsAvatar key={s.id} id={s.id} title={s.title} size={28} />)}
             </span>
             <span className="chev"><Icon name="right" size={18} /></span>
           </button>
-          <button className="row with-icon" onClick={() => navigate("algorithm")}>
-            <span className="lead"><Icon name="algorithm" /></span>
-            <span className="label">
-              Filter & AI Judge
-              <small>
-                {rules.minMinutes ? `≥${rules.minMinutes}m` : "Any length"} ·{" "}
-                {rules.llm.enabled
-                  ? discoverStatus.judgeAvailable === false
-                    ? "Gemini key needed"
-                    : `AI ≥ ${rules.llm.minScore}/10`
-                  : "AI judge off"}
-                {rules.discoverEnabled ? ` · ${discoverStatus.hasCookie ? "YouTube Home" : "Watch-Next"}` : ""}
-              </small>
-            </span>
+          <button className="row" onClick={() => navigate("algorithm")}>
+            <span className="label">Algorithm<small>The rules that decide what you see</small></span>
+            <span className="chev"><Icon name="right" size={18} /></span>
+          </button>
+          <button className="row" onClick={() => navigate("library/ratings")}>
+            <span className="label">Ratings<small>{rated ? `${rated} rated` : "Rate videos to improve Discover"}</small></span>
             <span className="chev"><Icon name="right" size={18} /></span>
           </button>
         </div>
 
-        <div className="section-head"><h2>Playback</h2></div>
+        <Week />
+
+        <div className="section-head"><h2>Settings</h2></div>
         <div className="group">
           <div className="row static">
-            <span className="label">Tapping a video starts</span>
+            <span className="label">Play videos as</span>
             <Segmented value={settings.mode} options={[["listen", "Audio"], ["watch", "Video"]]} onChange={(mode) => updateSettings({ mode })} />
-          </div>
-          <div className="row static">
-            <span className="label">Keep playing when the screen locks<small>Switches a video to audio at the same second</small></span>
-            <Toggle checked={settings.continueOnLock} onChange={(continueOnLock) => updateSettings({ continueOnLock })} label="Keep playing when the screen locks" />
-          </div>
-        </div>
-
-        <div className="section-head"><h2>Appearance</h2></div>
-        <div className="group">
-          <div className="row static">
-            <span className="label">Show video frames<small>Turn off for a calm, text-only feed</small></span>
-            <Toggle checked={settings.frames} onChange={(frames) => updateSettings({ frames })} label="Show video frames" />
           </div>
           <div className="row static">
             <span className="label">Theme</span>
             <Segmented value={settings.theme} options={[["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]} onChange={(theme) => updateSettings({ theme })} />
           </div>
+          <label className="row static">
+            <span className="label">Show pictures<small>Turn off for a calm, text-only feed</small></span>
+            <Toggle checked={settings.frames} onChange={(frames) => updateSettings({ frames })} label="Show pictures" />
+          </label>
+          <label className="row static">
+            <span className="label">Keep playing when the screen locks<small>Video carries on as audio</small></span>
+            <Toggle checked={settings.continueOnLock} onChange={(continueOnLock) => updateSettings({ continueOnLock })} label="Keep playing when the screen locks" />
+          </label>
         </div>
 
-        {(authProtected || syncEnabled || (native && hostLabel)) && (
+        {(account || onChangeServer || onSignOut) && (
           <>
-            <div className="section-head"><h2>Account & Sync</h2></div>
+            <div className="section-head"><h2>Account</h2></div>
             <div className="group">
-              {syncEnabled && (
-                <button
-                  className="row with-icon"
-                  onClick={() => {
-                    pullAndSync().then(() => toast("Library synced"));
-                  }}
-                >
-                  <span className="lead"><Icon name="refresh" /></span>
-                  <span className="label">
-                    {authName || authEmail || "Cloud sync"}
-                    <small>{authName && authEmail ? `${authEmail} · ${syncSubtitle}` : syncSubtitle}</small>
-                  </span>
-                  <span className="value">{sync.state === "syncing" ? "Syncing" : "Sync now"}</span>
+              {account && (
+                <button className="row" onClick={() => pullAndSync().then(() => toast("Library synced"))}>
+                  <span className="label">{account}<small>{synced}</small></span>
+                  <Icon name="refresh" size={18} />
                 </button>
               )}
-              {native && hostLabel && onChangeServer && (
-                <button className="row with-icon" onClick={onChangeServer}>
-                  <span className="lead"><Icon name="rss" /></span>
-                  <span className="label">
-                    Server
-                    <small>{hostLabel}</small>
-                  </span>
+              {onChangeServer && (
+                <button className="row" onClick={onChangeServer}>
+                  <span className="label">Server<small>{serverUrl.replace(/^https?:\/\//, "")}</small></span>
                   <span className="chev"><Icon name="right" size={18} /></span>
                 </button>
               )}
-              {authProtected && onSignOut && (
-                <button className="row with-icon" onClick={onSignOut}>
-                  <span className="lead"><Icon name="you" /></span>
-                  <span className="label">
-                    Sign out on this device
-                    <small>{authEmail ? `Signed in as ${authEmail}` : "Require sign-in again on this device"}</small>
-                  </span>
-                </button>
-              )}
+              {onSignOut && <button className="row" onClick={onSignOut}><span className="label">Sign out</span></button>}
             </div>
           </>
         )}
 
-        <div className="section-head"><h2>Your data</h2></div>
+        <div className="section-head"><h2>Backup</h2></div>
         <div className="group">
-          <button className="row with-icon" onClick={() => setShowRatings(true)}>
-            <span className="lead"><Icon name={ratingsSummary.count ? "starFill" : "star"} /></span>
-            <span className="label">
-              Video ratings (1–10)
-              <small>
-                {ratingsSummary.count
-                  ? `${ratingsSummary.count} rated · avg ${ratingsSummary.avgScore.toFixed(1)}/10 · insights & CSV/JSON`
-                  : "Rank videos 1–10 to build feed-improvement data"}
-              </small>
-            </span>
-            <span className="chev"><Icon name="right" size={18} /></span>
-          </button>
           <button
-            className="row with-icon"
+            className="row"
             onClick={async () => {
-              const mode = await exportTextFile(`longform-${new Date().toISOString().slice(0, 10)}.json`, exportData(), "application/json");
+              const mode = await exportTextFile(`longform-${dayKey()}.json`, exportData(), "application/json");
               if (mode === "copied") toast("Backup copied to clipboard");
               else if (mode === "downloaded") toast("Backup exported");
             }}
           >
-            <span className="lead"><Icon name="upload" /></span>
-            <span className="label">Export a backup<small>Channels, ratings, news sources, rules, and progress</small></span>
+            <span className="label">Export everything<small>{account ? "A copy you keep, on top of sync" : "Your library only lives on this device"}</small></span>
+            <Icon name="upload" size={18} />
           </button>
-          <button className="row with-icon" onClick={() => backup.current?.click()}>
-            <span className="lead"><Icon name="download" /></span>
+          <button className="row" onClick={() => backup.current?.click()}>
             <span className="label">Restore from a backup</span>
+            <Icon name="download" size={18} />
           </button>
         </div>
-        <p className="group-note" style={{ margin: "8px 28px 0", color: "var(--text-2)", fontSize: 13 }}>
-          {syncEnabled
-            ? "Your channels, news sources, rules, and progress sync automatically across web and mobile."
-            : "Everything stays on this device. Sign in on a cloud server to sync across devices."}
-        </p>
         <input
           ref={backup}
           type="file"
@@ -240,21 +170,8 @@ export function Library({
           }}
         />
 
-        <div className="section-head"><h2>About</h2></div>
-        <div className="group">
-          <button className="row with-icon" onClick={() => openExternalUrl(REPO_URL)}>
-            <span className="lead"><Icon name="code" /></span>
-            <span className="label">Longform is open source<small>Read the code, suggest channels, report bugs</small></span>
-            <span className="chev"><Icon name="external" size={18} /></span>
-          </button>
-          <button className="row with-icon" onClick={() => openExternalUrl(`${REPO_URL}/blob/main/src/lib/filter.ts`)}>
-            <span className="lead"><Icon name="algorithm" /></span>
-            <span className="label">How the algorithm works<small>The whole filter is about 150 lines</small></span>
-            <span className="chev"><Icon name="external" size={18} /></span>
-          </button>
-        </div>
+        <p className="colophon"><button className="link" onClick={() => openExternalUrl(REPO_URL)}>Longform is open source</button></p>
       </div>
-      {showRatings && <RatingsInsightsSheet onClose={() => setShowRatings(false)} />}
     </div>
   );
 }
@@ -263,7 +180,6 @@ export function Library({
 function Week() {
   const listened = useStore((s) => s.listened);
   const progress = useStore((s) => s.progress);
-  const [picked, setPicked] = useState<number | null>(null);
 
   const today = new Date();
   const monday = new Date(today);
@@ -296,10 +212,7 @@ function Week() {
       </div>
       <div className="bars" role="img" aria-label={days.map((d) => `${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${label(d.seconds)}`).join(", ")}>
         {days.map((d, i) => (
-          <button key={i} onClick={() => setPicked(picked === i ? null : i)} onPointerEnter={() => setPicked(i)} onPointerLeave={() => setPicked(null)} aria-label={`${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${label(d.seconds)}`}>
-            {picked === i && <span className="tip">{label(d.seconds)}</span>}
-            <span className={`b${d.seconds < 60 ? " zero" : ""}`} style={{ height: d.seconds < 60 ? 3 : `${Math.max(6, (d.seconds / peak) * 100)}%` }} />
-          </button>
+          <span key={i} title={label(d.seconds)} className={`b${d.seconds < 60 ? " zero" : ""}`} style={{ height: d.seconds < 60 ? 3 : `${Math.max(6, (d.seconds / peak) * 100)}%` }} />
         ))}
         {total < 60 && <span className="bars-empty">Nothing yet this week.</span>}
       </div>

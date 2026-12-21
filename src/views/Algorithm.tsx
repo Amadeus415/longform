@@ -8,13 +8,14 @@ import { play } from "../lib/player";
 import { commitNewsRules, commitRules, useStore } from "../lib/store";
 import { useFeed } from "../lib/useFeed";
 import { useNews } from "../lib/useNews";
-import { Frame, Icon, NewsAvatar, REPO_URL, Segmented, Sheet, Toggle, ago, toast } from "./ui";
+import { BackBar, Frame, Icon, NewsAvatar, REPO_URL, Segmented, Sheet, Toggle, ago, toast } from "./ui";
 
 /** Every rule that decides what you see. A change applies right away, and History can undo any of them. */
 export function Algorithm() {
   const [tab, setTab] = useState(intent.algorithmTab ?? "videos");
   return (
     <div className="view">
+      <BackBar />
       <div className="narrow">
         <header className="large-title">
           <div>

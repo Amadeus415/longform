@@ -91,7 +91,7 @@ export function applyNewsRules(items: NewsItem[], rules: NewsRules, context: New
   return { shown, hidden };
 }
 
-export function hoursLabel(hours: number): string {
+function hoursLabel(hours: number): string {
   if (hours <= 0) return "Off";
   if (hours % 24 === 0) {
     const days = hours / 24;

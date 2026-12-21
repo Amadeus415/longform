@@ -87,7 +87,7 @@ describe("applyNewsRules & rule helpers", () => {
 });
 
 describe("buildDailyBrief", () => {
-  it("clusters multi-source coverage of the same event and keeps unrelated posts as insights", () => {
+  it("clusters multi-source coverage of the same event and keeps unrelated posts separate", () => {
     const reuters = item({
       id: "r1",
       sourceId: "bsky:reuters.com",
@@ -117,10 +117,10 @@ describe("buildDailyBrief", () => {
     });
 
     const brief = buildDailyBrief([reuters, bloomberg, simon]);
-    expect(brief.events).toHaveLength(1);
-    expect(brief.events[0].sources.map((s) => s.title).sort()).toEqual(["Bloomberg News", "Reuters"]);
-    expect(brief.events[0].items).toHaveLength(2);
-    expect(brief.insights.map((i) => i.id)).toEqual(["s1"]);
+    expect(brief).toHaveLength(2);
+    expect(brief[0].sources.map((s) => s.title).sort()).toEqual(["Bloomberg News", "Reuters"]);
+    expect(brief[0].items).toHaveLength(2);
+    expect(brief[1].id).toBe("s1");
   });
 
   it("clusters two posts sharing the same canonical URL even with different wording", () => {
@@ -141,8 +141,8 @@ describe("buildDailyBrief", () => {
       url: "https://www.example.dev/sqlite-tool",
     });
     const brief = buildDailyBrief([a, b]);
-    expect(brief.events).toHaveLength(1);
-    expect(brief.events[0].items).toHaveLength(2);
+    expect(brief).toHaveLength(1);
+    expect(brief[0].items).toHaveLength(2);
     expect(canonicalizeUrl(a.url)).toBe("example.dev/sqlite-tool");
   });
 });
@@ -292,7 +292,7 @@ describe("server news parsers & OPML", () => {
     const t0 = performance.now();
     const brief = buildDailyBrief(items);
     const elapsedMs = performance.now() - t0;
-    expect(brief.events.length + brief.insights.length).toBeGreaterThan(0);
+    expect(brief.length).toBeGreaterThan(0);
     expect(elapsedMs).toBeLessThan(200);
   });
 });

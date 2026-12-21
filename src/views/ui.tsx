@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { apiMediaUrl } from "../lib/api";
+import { goBack } from "../lib/nav";
 
 export const REPO_URL = "https://github.com/Amadeus415/longform";
 
@@ -138,7 +139,7 @@ export function Avatar({ id, title, size = 36, ring }: { id: string; title: stri
   );
 }
 
-export function NewsAvatar({ id, title, src: _src, size = 36 }: { id: string; title: string; src?: string; size?: number }) {
+export function NewsAvatar({ id, title, size = 36 }: { id: string; title: string; size?: number }) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
@@ -228,7 +229,7 @@ export function Sheet({
         onPointerCancel={onPointerUp}
       >
         <div className="grabber" data-drag aria-hidden="true" />
-        {typeof children === "function" ? null : children}
+        {children}
       </div>
     </div>
   );
@@ -236,7 +237,7 @@ export function Sheet({
 
 export type Action = { icon: IconName; label: string; run: () => void; danger?: boolean };
 
-export function ActionSheet({ title, subtitle, actions, onClose }: { title: string; subtitle?: string; actions: Action[]; onClose: () => void }) {
+function ActionSheet({ title, subtitle, actions, onClose }: { title: string; subtitle?: string; actions: Action[]; onClose: () => void }) {
   return (
     <Sheet onClose={onClose} label={title} className="actions-sheet">
       <div className="actions-head">
@@ -263,6 +264,14 @@ export function ActionSheet({ title, subtitle, actions, onClose }: { title: stri
 }
 
 // ---------- controls ----------
+
+export function BackBar() {
+  return (
+    <div className="back-bar">
+      <button className="btn-back" onClick={goBack}><Icon name="left" size={22} /> Back</button>
+    </div>
+  );
+}
 
 export function Segmented<T extends string>({ value, options, onChange, className = "" }: { value: T; options: [T, ReactNode][]; onChange: (v: T) => void; className?: string }) {
   const index = Math.max(0, options.findIndex(([key]) => key === value));
