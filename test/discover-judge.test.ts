@@ -17,7 +17,6 @@ const ENV_KEYS = [
   "YTDLP_COOKIES_B64",
   "DATABASE_PATH",
   "ALLOW_PUBLIC_SIGNUP",
-  "ALLOW_USER_YOUTUBE_COOKIES",
   "SESSION_SECRET",
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -146,13 +145,11 @@ describe("discover helpers", () => {
   });
 });
 
-describe("Gemini LLM judge & discover cookie routes", () => {
+describe("Gemini LLM judge routes", () => {
   it("reports unavailable gracefully when GEMINI_API_KEY is unset", async () => {
     const res = await app.request("/api/discover/status");
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
-      hasCookie: false,
-      source: "none",
       judge: { available: false, provider: "gemini", model: "gemini-3.5-flash-lite" },
     });
   });
@@ -231,20 +228,4 @@ describe("Gemini LLM judge & discover cookie routes", () => {
     });
   });
 
-  it("saves and clears YouTube cookies encrypted at rest without ever echoing them back", async () => {
-    process.env.SESSION_SECRET = "test-secret-for-aes-gcm";
-    const saveRes = await app.request("/api/discover/cookie", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cookie: "SID=secret123; HSID=secret456" }),
-    });
-    expect(saveRes.status).toBe(200);
-    const saveBody = await saveRes.json();
-    expect(saveBody).toEqual({ ok: true, hasCookie: true, source: "user", canSaveCookie: true });
-    expect(JSON.stringify(saveBody)).not.toContain("secret123");
-
-    const delRes = await app.request("/api/discover/cookie", { method: "DELETE" });
-    expect(delRes.status).toBe(200);
-    expect(await delRes.json()).toEqual({ ok: true, hasCookie: false, source: "none", canSaveCookie: true });
-  });
 });

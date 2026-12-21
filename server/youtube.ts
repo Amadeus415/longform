@@ -624,7 +624,7 @@ export async function fetchTranscriptExcerpt(videoId: string): Promise<{ transcr
 }
 
 /** A channel's avatar, sized for the app (YouTube's image CDN resizes via the "=s<size>" suffix). */
-export function getChannelAvatar(channelId: string): Promise<string | null> {
+function getChannelAvatar(channelId: string): Promise<string | null> {
   return cached(
     `avatar:${channelId}`,
     AVATAR_TTL,

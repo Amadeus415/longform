@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -96,60 +96,6 @@ function defaultDbPath(): string {
   if (configured) return configured;
   if (process.env.NODE_ENV === "test" || process.env.VITEST) return ":memory:";
   return process.env.NODE_ENV === "production" ? "/data/longform.db" : "./data/longform.db";
-}
-
-function cookieEncryptionKey(): Buffer | null {
-  const secret =
-    process.env.COOKIE_ENCRYPTION_KEY?.trim() ||
-    process.env.SESSION_SECRET?.trim() ||
-    process.env.GOOGLE_CLIENT_SECRET?.trim() ||
-    process.env.APP_PASSWORD?.trim() ||
-    "";
-  if (!secret) return null;
-  return createHash("sha256").update(`longform:yt-cookie-enc:v1:${secret}`, "utf8").digest();
-}
-
-function sealAesGcm(plaintext: string, key: Buffer, prefix: string): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${prefix}${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
-}
-
-function encryptCookie(plaintext: string): string {
-  const key = cookieEncryptionKey();
-  if (!key) {
-    const devKey = createHash("sha256").update("longform:local-dev-cookie-key:v1").digest();
-    return sealAesGcm(plaintext, devKey, "enc-dev:");
-  }
-  return sealAesGcm(plaintext, key, "enc-v1:");
-}
-
-function decryptCookie(stored: string): string | null {
-  if (!stored) return null;
-  if (stored.startsWith("enc-v1:") || stored.startsWith("enc-dev:")) {
-    const isDev = stored.startsWith("enc-dev:");
-    const rest = stored.slice(isDev ? 8 : 7);
-    const [ivB64, tagB64, dataB64] = rest.split(".");
-    if (!ivB64 || !tagB64 || !dataB64) return null;
-    const key = isDev
-      ? createHash("sha256").update("longform:local-dev-cookie-key:v1").digest()
-      : cookieEncryptionKey();
-    if (!key) return null;
-    try {
-      const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivB64, "base64url"));
-      decipher.setAuthTag(Buffer.from(tagB64, "base64url"));
-      const decrypted = Buffer.concat([
-        decipher.update(Buffer.from(dataB64, "base64url")),
-        decipher.final(),
-      ]);
-      return decrypted.toString("utf8");
-    } catch {
-      return null;
-    }
-  }
-  return stored;
 }
 
 function initSchema(database: DatabaseSync): void {
@@ -300,12 +246,6 @@ function initSchema(database: DatabaseSync): void {
       metric TEXT NOT NULL,
       count INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (day, metric)
-    );
-
-    CREATE TABLE IF NOT EXISTS user_youtube_cookies (
-      user_id TEXT PRIMARY KEY,
-      cookie TEXT NOT NULL,
-      updated_at INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS news_feeds (
@@ -1476,36 +1416,4 @@ export function refundDailyUsage(metric: string, amount: number, now = Date.now(
   database
     .prepare("UPDATE daily_usage SET count = MAX(0, count - ?) WHERE day = ? AND metric = ?")
     .run(Math.round(amount), day, metric);
-}
-
-// ---------- optional per-user YouTube cookie (AES-256-GCM encrypted at rest, never returned) ----------
-
-export function getUserYoutubeCookie(userId: string): string | null {
-  const database = getDb();
-  if (!database || !userId) return null;
-  const row = database.prepare("SELECT cookie FROM user_youtube_cookies WHERE user_id = ?").get(userId) as
-    | { cookie: string }
-    | undefined;
-  if (!row?.cookie) return null;
-  return decryptCookie(row.cookie);
-}
-
-export function setUserYoutubeCookie(userId: string, cookie: string | null): boolean {
-  const database = getDb();
-  if (!database || !userId) return false;
-  if (!cookie) {
-    database.prepare("DELETE FROM user_youtube_cookies WHERE user_id = ?").run(userId);
-    return true;
-  }
-  const encrypted = encryptCookie(cookie);
-  database
-    .prepare(
-      `INSERT INTO user_youtube_cookies (user_id, cookie, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         cookie = excluded.cookie,
-         updated_at = excluded.updated_at`,
-    )
-    .run(userId, encrypted, Date.now());
-  return true;
 }
