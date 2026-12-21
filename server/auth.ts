@@ -251,6 +251,7 @@ export function getSession(c: Context): SessionInfo | null {
 function isMediaPath(path: string): boolean {
   return (
     path.startsWith("/api/audio/") ||
+    /^\/api\/video\/[\w-]{11}\/stream$/.test(path) ||
     path.startsWith("/api/avatar/") ||
     path === "/api/news/avatar" ||
     path === "/api/news/image"

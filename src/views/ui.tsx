@@ -36,6 +36,10 @@ const STROKE: Record<string, string> = {
   spark: "M12 3.5l2.2 6.3 6.3 2.2-6.3 2.2L12 20.5l-2.2-6.3-6.3-2.2 6.3-2.2z",
   checkAll: "M3.5 12.5l4 4L16 8M10.5 16.5l2 2L21 10",
   star: "M12 3.6l2.55 5.17 5.7.83-4.12 4.02.97 5.68L12 16.62 6.9 19.3l.97-5.68-4.12-4.02 5.7-.83z",
+  volume: "M4.5 9.5h3.5l4.5-3.8v12.6L8 14.5H4.5zM16 9a4.5 4.5 0 0 1 0 6M18.6 6.8a8 8 0 0 1 0 10.4",
+  mute: "M4.5 9.5h3.5l4.5-3.8v12.6L8 14.5H4.5zM16 9.5l4.5 5M20.5 9.5L16 14.5",
+  fullscreen: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  exitFullscreen: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5",
 };
 
 const FILLED: Record<string, string> = {

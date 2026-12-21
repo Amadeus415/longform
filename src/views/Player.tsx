@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiMediaUrl } from "../lib/api";
 import { activeChapterIndex, chapterDuration, chapterProgress, formatSectionSpan } from "../lib/chapters";
 import { clock, lookupJudgment } from "../lib/filter";
 import { openChannel } from "../lib/nav";
@@ -7,11 +8,13 @@ import {
   RATES,
   attachEmbed,
   close as stop,
+  embedAutoplayBlocked,
   embedFailed,
   embedReady,
   embedStateChanged,
   embedTick,
   expand,
+  extendWatchHandoff,
   getPlayer,
   jumpToChapter,
   minimize,
@@ -24,6 +27,7 @@ import {
   stepChapter,
   toggle,
   usePlayer,
+  type Embed,
 } from "../lib/player";
 import { currentRules, getState, useStore } from "../lib/store";
 import type { Chapter, Video } from "../lib/types";
@@ -218,7 +222,7 @@ export function PlayerSheet() {
 
   // Drag down from the top area (or anywhere while scrolled to the top) to minimize.
   const onPointerDown = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest("button, input, a, iframe")) return;
+    if ((e.target as HTMLElement).closest("button, input, a, iframe, video, .direct-video")) return;
     if ((scroller.current?.scrollTop ?? 0) > 0 && !(e.target as HTMLElement).closest("[data-drag]")) return;
     drag.current = { x: e.clientX, y: e.clientY, dy: 0, at: Date.now(), active: false };
   };
@@ -351,7 +355,7 @@ export function PlayerSheet() {
                 {showBusyPill && (
                   <div className="stage-status" role="status" aria-live="polite">
                     <span className="spinner-mini" />
-                    <span>{watching ? "Switching to Video…" : "Switching to Audio…"}</span>
+                    <span>{switching ? (watching ? "Switching to Video…" : "Switching to Audio…") : "Loading video…"}</span>
                   </div>
                 )}
               </div>
@@ -801,6 +805,14 @@ function preloadYouTubeApi(): void {
 }
 
 type EmbedError = { title: string; body: string };
+type DirectQuality = "720" | "360";
+
+/** Remember videos whose uploader disabled embedding so reopening skips the YouTube error roundtrip. */
+const embedBlockedIds = new Set<string>();
+
+function isEmbedBlockedCode(code: number): boolean {
+  return code === 101 || code === 150 || code === 153;
+}
 
 function describeEmbedError(code: number): EmbedError {
   if (code === 101 || code === 150) {
@@ -827,6 +839,629 @@ function describeEmbedError(code: number): EmbedError {
   };
 }
 
+// ---------- Direct HTML5 Video Fallback (720p/360p H.264 synced with server audio relay) ----------
+
+const DirectVideo = memo(function DirectVideo({
+  video,
+  active,
+  onReadyChange,
+  onFatalError,
+}: {
+  video: Video;
+  active: boolean;
+  onReadyChange: (ready: boolean) => void;
+  onFatalError: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  const [quality, setQuality] = useState<DirectQuality>("720");
+  const [muted, setMuted] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(true);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [time, setTime] = useState(() => getPlayer().time);
+  const [duration, setDuration] = useState(() => getPlayer().duration || video.seconds || 0);
+  const [drag, setDrag] = useState<number | null>(null);
+
+  const wantPlayRef = useRef(false);
+  const rateRef = useRef(getState().settings.rate);
+  const pendingSeekRef = useRef<number | null>(Math.max(0, getPlayer().time));
+  const qualitySwitchRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const syncingRef = useRef(false);
+  const failedRef = useRef(false);
+  const dragRef = useRef<number | null>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const activeRef = useRef(active);
+  const onReadyChangeRef = useRef(onReadyChange);
+  const onFatalErrorRef = useRef(onFatalError);
+
+  activeRef.current = active;
+  onReadyChangeRef.current = onReadyChange;
+  onFatalErrorRef.current = onFatalError;
+
+  const videoSrc = useMemo(
+    () => apiMediaUrl(`/api/video/${video.id}/stream?q=${quality}`),
+    [video.id, quality],
+  );
+  const audioSrc = useMemo(() => apiMediaUrl(`/api/audio/${video.id}`), [video.id]);
+
+  const scheduleHideControls = useCallback(() => {
+    clearTimeout(hideTimerRef.current);
+    setControlsVisible(true);
+    hideTimerRef.current = setTimeout(() => {
+      if (wantPlayRef.current && dragRef.current === null) {
+        setControlsVisible(false);
+      }
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => clearTimeout(hideTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!playing) {
+      clearTimeout(hideTimerRef.current);
+      setControlsVisible(true);
+    } else {
+      scheduleHideControls();
+    }
+  }, [playing, scheduleHideControls]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const fsEl = document.fullscreenElement || (document as unknown as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+      setIsFullscreen(Boolean(fsEl && containerRef.current && (fsEl === containerRef.current || containerRef.current.contains(fsEl))));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange as EventListener);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange as EventListener);
+    };
+  }, []);
+
+  useEffect(() => {
+    const vEl = videoRef.current;
+    const aEl = audioRef.current;
+    if (!vEl || !aEl) return;
+
+    failedRef.current = false;
+    onReadyChangeRef.current(false);
+
+    const getDur = (): number => {
+      if (Number.isFinite(aEl.duration) && aEl.duration > 0) return aEl.duration;
+      if (Number.isFinite(vEl.duration) && vEl.duration > 0) return vEl.duration;
+      return video.seconds || 0;
+    };
+
+    const getCur = (): number => {
+      if (pendingSeekRef.current !== null) return pendingSeekRef.current;
+      if (aEl.readyState >= 1) return aEl.currentTime || 0;
+      if (vEl.readyState >= 1) return vEl.currentTime || 0;
+      return 0;
+    };
+
+    const applyPendingSeek = () => {
+      const target = pendingSeekRef.current;
+      if (target === null) return;
+      let appliedBoth = true;
+      if (aEl.readyState >= 1) {
+        if (Math.abs(aEl.currentTime - target) > 0.35) {
+          try {
+            aEl.currentTime = target;
+          } catch {
+            appliedBoth = false;
+          }
+        }
+      } else {
+        appliedBoth = false;
+      }
+      if (vEl.readyState >= 1) {
+        if (Math.abs(vEl.currentTime - target) > 0.35) {
+          try {
+            vEl.currentTime = target;
+          } catch {
+            appliedBoth = false;
+          }
+        }
+      } else {
+        appliedBoth = false;
+      }
+      if (appliedBoth) pendingSeekRef.current = null;
+    };
+
+    const syncRates = () => {
+      const r = rateRef.current;
+      try {
+        aEl.defaultPlaybackRate = r;
+        aEl.playbackRate = r;
+        vEl.defaultPlaybackRate = r;
+        vEl.playbackRate = r;
+      } catch {}
+    };
+
+    const tryResumeBoth = () => {
+      if (!wantPlayRef.current || failedRef.current) return;
+      if (aEl.readyState < 2 || vEl.readyState < 2) {
+        setBuffering(true);
+        embedStateChanged(3);
+        return;
+      }
+      applyPendingSeek();
+      if (aEl.seeking || vEl.seeking) return;
+
+      if (Math.abs(vEl.currentTime - aEl.currentTime) > 0.18) {
+        try {
+          vEl.currentTime = aEl.currentTime;
+        } catch {}
+      }
+      syncRates();
+
+      syncingRef.current = true;
+      const ap = aEl.paused ? aEl.play() : Promise.resolve();
+      const vp = vEl.paused ? vEl.play() : Promise.resolve();
+
+      Promise.all([ap, vp])
+        .then(() => {
+          syncingRef.current = false;
+          if (!wantPlayRef.current || failedRef.current) {
+            aEl.pause();
+            vEl.pause();
+            return;
+          }
+          setAutoplayBlocked(false);
+          setBuffering(false);
+          setPlaying(true);
+          onReadyChangeRef.current(true);
+          embedStateChanged(1);
+        })
+        .catch((err: DOMException) => {
+          syncingRef.current = false;
+          if (err?.name === "AbortError") return;
+          if (err?.name === "NotAllowedError") {
+            wantPlayRef.current = false;
+            aEl.pause();
+            vEl.pause();
+            setPlaying(false);
+            setBuffering(false);
+            setAutoplayBlocked(true);
+            onReadyChangeRef.current(true);
+            embedAutoplayBlocked();
+          }
+        });
+    };
+
+    const playBoth = () => {
+      if (failedRef.current) return;
+      wantPlayRef.current = true;
+      setAutoplayBlocked(false);
+      syncRates();
+
+      if (aEl.readyState >= 2 && vEl.readyState >= 2) {
+        tryResumeBoth();
+        return;
+      }
+
+      // Kick play() synchronously inside the tap gesture to unlock audio on iOS Safari,
+      // then pause immediately if the video track hasn't buffered yet so tracks never drift.
+      setBuffering(true);
+      embedStateChanged(3);
+      if (aEl.readyState >= 1) {
+        syncingRef.current = true;
+        aEl
+          .play()
+          .then(() => {
+            if (vEl.readyState < 2 || !wantPlayRef.current) aEl.pause();
+            syncingRef.current = false;
+            if (wantPlayRef.current && aEl.readyState >= 2 && vEl.readyState >= 2) tryResumeBoth();
+          })
+          .catch((err: DOMException) => {
+            syncingRef.current = false;
+            if (err?.name === "NotAllowedError") {
+              wantPlayRef.current = false;
+              vEl.pause();
+              setPlaying(false);
+              setBuffering(false);
+              setAutoplayBlocked(true);
+              onReadyChangeRef.current(true);
+              embedAutoplayBlocked();
+            }
+          });
+      }
+    };
+
+    const pauseBoth = (notify = true) => {
+      wantPlayRef.current = false;
+      syncingRef.current = true;
+      aEl.pause();
+      vEl.pause();
+      syncingRef.current = false;
+      setPlaying(false);
+      setBuffering(false);
+      if (notify) embedStateChanged(2);
+    };
+
+    const seekBoth = (seconds: number) => {
+      const max = getDur();
+      const t = max > 0 ? Math.max(0, Math.min(seconds, max)) : Math.max(0, seconds);
+      pendingSeekRef.current = t;
+      setTime(t);
+      if (aEl.readyState >= 1) {
+        try {
+          aEl.currentTime = t;
+        } catch {}
+      }
+      if (vEl.readyState >= 1) {
+        try {
+          vEl.currentTime = t;
+        } catch {}
+      }
+      applyPendingSeek();
+      if (wantPlayRef.current) {
+        setBuffering(true);
+      }
+    };
+
+    const adapter: Embed = {
+      getCurrentTime: getCur,
+      getDuration: getDur,
+      getPlayerState: () => {
+        if (aEl.ended) return 0;
+        if (wantPlayRef.current) return !aEl.paused && !vEl.paused ? 1 : 3;
+        return aEl.readyState >= 1 ? 2 : 5;
+      },
+      seekTo: (s) => seekBoth(s),
+      playVideo: () => playBoth(),
+      pauseVideo: () => pauseBoth(true),
+      setPlaybackRate: (r) => {
+        rateRef.current = r;
+        syncRates();
+      },
+    };
+
+    const onAudioMeta = () => {
+      const d = getDur();
+      if (d > 0) setDuration(d);
+      syncRates();
+      applyPendingSeek();
+    };
+
+    const onVideoMeta = () => {
+      const d = getDur();
+      if (d > 0) setDuration(d);
+      syncRates();
+      if (qualitySwitchRef.current) {
+        const sw = qualitySwitchRef.current;
+        qualitySwitchRef.current = null;
+        pendingSeekRef.current = sw.time;
+        wantPlayRef.current = sw.shouldPlay;
+      }
+      applyPendingSeek();
+    };
+
+    const onVideoFirstFrame = () => {
+      onReadyChangeRef.current(true);
+      if (!wantPlayRef.current) setBuffering(false);
+      if (wantPlayRef.current) tryResumeBoth();
+    };
+
+    const onTrackReady = () => {
+      applyPendingSeek();
+      if (wantPlayRef.current) {
+        tryResumeBoth();
+      } else {
+        setBuffering(false);
+      }
+    };
+
+    const onAudioWaiting = () => {
+      if (!wantPlayRef.current || syncingRef.current) return;
+      syncingRef.current = true;
+      vEl.pause();
+      syncingRef.current = false;
+      setBuffering(true);
+      embedStateChanged(3);
+    };
+
+    const onVideoWaiting = () => {
+      if (!wantPlayRef.current || syncingRef.current) return;
+      syncingRef.current = true;
+      aEl.pause();
+      syncingRef.current = false;
+      setBuffering(true);
+      embedStateChanged(3);
+    };
+
+    const onEnded = () => {
+      wantPlayRef.current = false;
+      aEl.pause();
+      vEl.pause();
+      setPlaying(false);
+      setBuffering(false);
+      embedStateChanged(0);
+    };
+
+    const onError = () => {
+      if (failedRef.current) return;
+      failedRef.current = true;
+      wantPlayRef.current = false;
+      aEl.pause();
+      vEl.pause();
+      attachEmbed(null);
+      onReadyChangeRef.current(false);
+      onFatalErrorRef.current();
+    };
+
+    aEl.addEventListener("loadedmetadata", onAudioMeta);
+    aEl.addEventListener("canplay", onTrackReady);
+    aEl.addEventListener("seeked", onTrackReady);
+    aEl.addEventListener("waiting", onAudioWaiting);
+    aEl.addEventListener("ended", onEnded);
+    aEl.addEventListener("error", onError);
+
+    vEl.addEventListener("loadedmetadata", onVideoMeta);
+    vEl.addEventListener("loadeddata", onVideoFirstFrame);
+    vEl.addEventListener("canplay", onTrackReady);
+    vEl.addEventListener("seeked", onTrackReady);
+    vEl.addEventListener("waiting", onVideoWaiting);
+    vEl.addEventListener("error", onError);
+
+    // Register immediately so player.ts applies rate, target timestamp, and autoplay/handoff state.
+    embedReady(adapter, video.id);
+
+    const tick = setInterval(() => {
+      embedTick();
+      if (dragRef.current === null && activeRef.current) {
+        const cur = getCur();
+        setTime(cur);
+      }
+      // Keep video tightly locked to the audio clock without introducing audio glitches.
+      if (wantPlayRef.current && !syncingRef.current && !aEl.paused && !vEl.paused && !aEl.seeking && !vEl.seeking) {
+        const drift = vEl.currentTime - aEl.currentTime;
+        if (Math.abs(drift) > 0.35) {
+          try {
+            vEl.currentTime = aEl.currentTime;
+          } catch {}
+        }
+      }
+    }, 250);
+
+    return () => {
+      clearInterval(tick);
+      aEl.removeEventListener("loadedmetadata", onAudioMeta);
+      aEl.removeEventListener("canplay", onTrackReady);
+      aEl.removeEventListener("seeked", onTrackReady);
+      aEl.removeEventListener("waiting", onAudioWaiting);
+      aEl.removeEventListener("ended", onEnded);
+      aEl.removeEventListener("error", onError);
+
+      vEl.removeEventListener("loadedmetadata", onVideoMeta);
+      vEl.removeEventListener("loadeddata", onVideoFirstFrame);
+      vEl.removeEventListener("canplay", onTrackReady);
+      vEl.removeEventListener("seeked", onTrackReady);
+      vEl.removeEventListener("waiting", onVideoWaiting);
+      vEl.removeEventListener("error", onError);
+
+      aEl.pause();
+      vEl.pause();
+      aEl.removeAttribute("src");
+      vEl.removeAttribute("src");
+      aEl.load();
+      vEl.load();
+      attachEmbed(null);
+    };
+  }, [video.id]);
+
+  // Keep mute state synced to the dedicated audio element.
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.muted = muted;
+  }, [muted]);
+
+  const toggleQuality = () => {
+    haptic("light");
+    const aEl = audioRef.current;
+    const vEl = videoRef.current;
+    const cur = aEl && aEl.readyState >= 1 ? aEl.currentTime : time;
+    const shouldPlay = wantPlayRef.current;
+    qualitySwitchRef.current = { time: cur, shouldPlay };
+    if (aEl) aEl.pause();
+    if (vEl) vEl.pause();
+    setBuffering(true);
+    setQuality((q) => (q === "720" ? "360" : "720"));
+    scheduleHideControls();
+  };
+
+  const canFullscreen =
+    typeof document !== "undefined" &&
+    Boolean(
+      document.fullscreenEnabled ||
+        (document as unknown as { webkitFullscreenEnabled?: boolean }).webkitFullscreenEnabled,
+    );
+
+  const toggleFullscreen = () => {
+    const el = containerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null;
+    if (!el) return;
+    const fsEl = document.fullscreenElement || (document as unknown as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+    if (fsEl) {
+      const exit = document.exitFullscreen || (document as unknown as { webkitExitFullscreen?: () => Promise<void> }).webkitExitFullscreen;
+      exit?.call(document)?.catch?.(() => {});
+    } else if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
+    scheduleHideControls();
+  };
+
+  const commitDrag = useCallback(() => {
+    if (dragRef.current !== null) {
+      const target = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
+      seek(target);
+      scheduleHideControls();
+    }
+  }, [scheduleHideControls]);
+
+  useEffect(() => {
+    if (drag === null) return;
+    window.addEventListener("pointerup", commitDrag);
+    window.addEventListener("pointercancel", commitDrag);
+    return () => {
+      window.removeEventListener("pointerup", commitDrag);
+      window.removeEventListener("pointercancel", commitDrag);
+    };
+  }, [drag !== null, commitDrag]);
+
+  const displayTime = drag ?? time;
+  const effectiveDuration = duration || video.seconds || 0;
+  const pct = effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayTime / effectiveDuration) * 100)) : 0;
+  const chapters = video.chapters ?? [];
+  const ticks = useMemo(() => {
+    if (!chapters.length || effectiveDuration <= 0) return [];
+    return chapters
+      .slice(1)
+      .map(([t]) => (t / effectiveDuration) * 100)
+      .filter((p) => p > 1 && p < 99);
+  }, [chapters, effectiveDuration]);
+
+  const onStageClick = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest(".dv-controls")) return;
+    toggle();
+    scheduleHideControls();
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className={`direct-video${controlsVisible || !playing || drag !== null ? " show-controls" : ""}${isFullscreen ? " is-fs" : ""}`}
+      onMouseMove={scheduleHideControls}
+      onMouseLeave={() => {
+        if (playing && dragRef.current === null) setControlsVisible(false);
+      }}
+      onClick={onStageClick}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest(".dv-controls, button, input")) return;
+        if (canFullscreen) toggleFullscreen();
+      }}
+    >
+      <video ref={videoRef} className="direct-video-el" src={videoSrc} muted playsInline preload="auto" />
+      <audio ref={audioRef} src={audioSrc} preload="auto" />
+
+      {buffering && playing && (
+        <div className="dv-center-indicator" aria-hidden="true">
+          <span className="spinner" />
+        </div>
+      )}
+
+      {(!playing || autoplayBlocked) && !buffering && (
+        <button
+          type="button"
+          className="dv-center-play"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggle();
+            scheduleHideControls();
+          }}
+          aria-label="Play video"
+        >
+          <Icon name="play" size={32} />
+        </button>
+      )}
+
+      <div className="dv-controls" onClick={(e) => e.stopPropagation()}>
+        <div className="dv-progress">
+          {ticks.length > 0 && (
+            <div className="dv-ticks" aria-hidden="true">
+              {ticks.map((pos) => (
+                <span key={pos} style={{ left: `${pos}%` }} />
+              ))}
+            </div>
+          )}
+          <input
+            type="range"
+            min={0}
+            max={Math.max(1, Math.floor(effectiveDuration))}
+            step={1}
+            value={Math.floor(displayTime)}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              dragRef.current = next;
+              setDrag(next);
+            }}
+            onPointerUp={commitDrag}
+            onTouchEnd={commitDrag}
+            onKeyUp={commitDrag}
+            onBlur={commitDrag}
+            aria-label="Seek video"
+            style={{ "--pct": `${pct}%` } as React.CSSProperties}
+          />
+        </div>
+
+        <div className="dv-row">
+          <button
+            type="button"
+            className="dv-btn"
+            onClick={() => {
+              toggle();
+              scheduleHideControls();
+            }}
+            aria-label={playing ? "Pause" : "Play"}
+          >
+            <Icon name={playing ? "pause" : "play"} size={20} />
+          </button>
+
+          <button
+            type="button"
+            className="dv-btn"
+            onClick={() => {
+              haptic("light");
+              setMuted((m) => !m);
+              scheduleHideControls();
+            }}
+            aria-label={muted ? "Unmute" : "Mute"}
+          >
+            <Icon name={muted ? "mute" : "volume"} size={19} />
+          </button>
+
+          <span className="dv-time">
+            {clock(displayTime)}
+            {effectiveDuration > 0 ? ` / ${clock(effectiveDuration)}` : ""}
+          </span>
+
+          <span className="dv-spacer" />
+
+          <button
+            type="button"
+            className="dv-quality"
+            onClick={toggleQuality}
+            title={`Switch to ${quality === "720" ? "360p (lower data)" : "720p (HD)"}`}
+            aria-label={`Video quality ${quality}p`}
+          >
+            {quality}p
+          </button>
+
+          {canFullscreen && (
+            <button
+              type="button"
+              className="dv-btn"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            >
+              <Icon name={isFullscreen ? "exitFullscreen" : "fullscreen"} size={18} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
+
 const Watch = memo(function Watch({
   video,
   active,
@@ -842,21 +1477,37 @@ const Watch = memo(function Watch({
   const playerRef = useRef<any>(null);
   const loadedIdRef = useRef<string | null>(null);
   const latestIdRef = useRef<string>(video.id);
+  const lastErrCodeRef = useRef<number>(150);
   const [embedErr, setEmbedErr] = useState<EmbedError | null>(null);
+  const [directMode, setDirectMode] = useState<boolean>(() => active && embedBlockedIds.has(video.id));
+  const [directAttempt, setDirectAttempt] = useState(0);
   const [mountKey, setMountKey] = useState(0);
 
   latestIdRef.current = video.id;
 
-  // If a previous video errored and the user switches to a different video, mount a fresh player.
+  // Reset fallback state cleanly when switching videos or returning to Watch mode for a known embed-blocked video.
   useEffect(() => {
-    if (embedErr && loadedIdRef.current !== video.id) {
-      setEmbedErr(null);
-      setMountKey((k) => k + 1);
+    if (loadedIdRef.current && loadedIdRef.current !== video.id) {
+      if (embedErr) {
+        setEmbedErr(null);
+        setMountKey((k) => k + 1);
+      }
+      // Never pre-stream direct video bytes for a brand-new video while hidden in Audio mode.
+      if (directMode && (!active || !embedBlockedIds.has(video.id))) {
+        setDirectMode(false);
+        setMountKey((k) => k + 1);
+      }
     }
-  }, [video.id, embedErr]);
+    if (active && !directMode && !embedErr && embedBlockedIds.has(video.id)) {
+      loadedIdRef.current = video.id;
+      setDirectMode(true);
+    }
+  }, [video.id, active, embedErr, directMode]);
 
   // Mount the YouTube player once per open sheet; reuse it via loadVideoById if the video changes!
   useEffect(() => {
+    if (directMode) return;
+
     let timer: ReturnType<typeof setInterval> | undefined;
     let revealTimer: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
@@ -919,11 +1570,21 @@ const Watch = memo(function Watch({
             onError: (e: { data: number }) => {
               if (cancelled) return;
               errored = true;
+              const failedId = loadedIdRef.current || latestIdRef.current || videoId;
               playerRef.current = null;
-              loadedIdRef.current = videoId;
+              loadedIdRef.current = failedId;
+              lastErrCodeRef.current = e.data;
               clearInterval(timer);
               clearTimeout(revealTimer);
               onReadyChange(false);
+
+              if (isEmbedBlockedCode(e.data)) {
+                embedBlockedIds.add(failedId);
+                extendWatchHandoff(14_000);
+                setDirectMode(true);
+                return;
+              }
+
               embedFailed();
               setEmbedErr(describeEmbedError(e.data));
             },
@@ -953,11 +1614,11 @@ const Watch = memo(function Watch({
         p?.destroy?.();
       } catch {}
     };
-  }, [mountKey]);
+  }, [mountKey, directMode]);
 
   // Fast video switch without destroying the iframe when the player is already booted.
   useEffect(() => {
-    if (embedErr) return;
+    if (embedErr || directMode) return;
     const player = playerRef.current;
     if (!player || !loadedIdRef.current || loadedIdRef.current === video.id) return;
     loadedIdRef.current = video.id;
@@ -972,14 +1633,32 @@ const Watch = memo(function Watch({
       attachEmbed(player, video.id);
       player.setPlaybackRate?.(getState().settings.rate);
     } catch {}
-  }, [video.id, active, embedErr, onReadyChange]);
+  }, [video.id, active, embedErr, directMode, onReadyChange]);
+
+  const handleDirectError = useCallback(() => {
+    setDirectMode(false);
+    embedFailed();
+    setEmbedErr(describeEmbedError(lastErrCodeRef.current));
+  }, []);
 
   return (
     <div
       className={`embed${active ? " active" : ""}${visible && !embedErr ? " visible" : ""}`}
       aria-hidden={!active}
     >
-      <div className="embed-host" ref={host} />
+      {directMode ? (
+        <div className="embed-host">
+          <DirectVideo
+            key={`${video.id}:${directAttempt}`}
+            video={video}
+            active={active}
+            onReadyChange={onReadyChange}
+            onFatalError={handleDirectError}
+          />
+        </div>
+      ) : (
+        <div className="embed-host" ref={host} />
+      )}
       {embedErr && active && (
         <div className="embed-fallback" role="status">
           <div className="t">{embedErr.title}</div>
@@ -989,6 +1668,19 @@ const Watch = memo(function Watch({
               <Icon name="headphones" size={16} />
               Listen in Audio
             </button>
+            {isEmbedBlockedCode(lastErrCodeRef.current) && (
+              <button
+                className="pill"
+                onClick={() => {
+                  setEmbedErr(null);
+                  setDirectAttempt((n) => n + 1);
+                  setDirectMode(true);
+                }}
+              >
+                <Icon name="refresh" size={15} />
+                Retry Video
+              </button>
+            )}
             <button
               className="pill"
               onClick={() => {

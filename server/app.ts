@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
-import { audioResponse, warmAudio } from "./audio.ts";
+import { audioResponse, videoResponse, warmAudio, type VideoQuality } from "./audio.ts";
 import {
   allowedOrigin,
   checkLoginRateLimit,
@@ -57,8 +57,9 @@ export const app = new Hono();
 
 const gzipCompress = compress({ threshold: 1024 });
 app.use("*", async (c, next) => {
-  // Never buffer/compress audio Range streams or pre-compressed static files.
-  if (c.req.path.startsWith("/api/audio/") || c.req.path.startsWith("/assets/")) return next();
+  // Never buffer/compress media Range streams or pre-compressed static files.
+  const p = c.req.path;
+  if (p.startsWith("/api/audio/") || (p.startsWith("/api/video/") && p.endsWith("/stream")) || p.startsWith("/assets/")) return next();
   return gzipCompress(c, next);
 });
 
@@ -68,7 +69,7 @@ app.use(
     origin: (origin) => allowedOrigin(origin) ?? "",
     allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Authorization", "Content-Type", "Range", "If-Match"],
-    exposeHeaders: ["Content-Length", "Content-Range", "Accept-Ranges"],
+    exposeHeaders: ["Content-Length", "Content-Range", "Accept-Ranges", "X-Video-Height", "X-Video-Has-Audio"],
     credentials: true,
     maxAge: 86400,
   }),
@@ -752,6 +753,12 @@ app.on(["GET", "HEAD"], "/api/audio/:id", (c) => {
   const limited = enforceRateLimit(c, "audio", 120, 15 * 60_000);
   if (limited) return limited;
   return audioResponse(c.req.raw, c.req.param("id"));
+});
+app.on(["GET", "HEAD"], "/api/video/:id/stream", (c) => {
+  const limited = enforceRateLimit(c, "video-stream", 160, 15 * 60_000);
+  if (limited) return limited;
+  const q: VideoQuality = c.req.query("q") === "360" ? "360" : "720";
+  return videoResponse(c.req.raw, c.req.param("id"), q);
 });
 app.post("/api/audio/:id/warm", (c) => {
   const limited = enforceRateLimit(c, "audio-warm", 15, 15 * 60_000);

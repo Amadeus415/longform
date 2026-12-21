@@ -89,7 +89,7 @@ function nextTransition(): number {
   return ++transitionId;
 }
 
-function armWatchHandoffTimeout(id: number): void {
+function armWatchHandoffTimeout(id: number, timeoutMs = 5500): void {
   if (!handoff || handoff.id !== id || handoff.to !== "watch") return;
   if (handoff.timer) clearTimeout(handoff.timer);
   handoff.timer = setTimeout(() => {
@@ -105,7 +105,31 @@ function armWatchHandoffTimeout(id: number): void {
       } catch {}
     }
     set({ playing: false, loading: false, switching: false, time: live });
-  }, 5500);
+  }, timeoutMs);
+}
+
+/** Extend an active Audio → Video handoff while falling back from a blocked YouTube embed to direct video. */
+export function extendWatchHandoff(timeoutMs = 14_000): void {
+  if (handoff?.to === "watch") {
+    armWatchHandoffTimeout(handoff.id, timeoutMs);
+  }
+}
+
+/** Called when the active Watch player is ready on a frame but browser autoplay policy requires a user tap. */
+export function embedAutoplayBlocked(): void {
+  if (handoff?.to === "watch") {
+    const live = audioPlayingCurrentVideo() ? audio.currentTime : handoff.targetTime;
+    audio?.pause();
+    if (audio) audio.muted = false;
+    clearHandoff();
+    if (ps.mode === "watch") {
+      set({ playing: false, loading: false, switching: false, time: live });
+    }
+    return;
+  }
+  if (ps.mode === "watch") {
+    set({ playing: false, loading: false, switching: false });
+  }
 }
 
 // ---------- the YouTube embed registers itself here while Watch mode is active ----------

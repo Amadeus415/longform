@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetPlayerForTests,
   __setAudioForTests,
+  embedAutoplayBlocked,
   embedReady,
   embedStateChanged,
   embedTick,
+  extendWatchHandoff,
   getPlayer,
   jumpToChapter,
   minimize,
@@ -286,5 +288,35 @@ describe("seamless audio ↔ video player handoff", () => {
     expect(getPlayer().switching).toBe(false);
     expect(getPlayer().playing).toBe(false);
     expect(getPlayer().error).toContain("Couldn’t load the audio");
+  });
+
+  it("keeps Audio → Video handoff alive when falling back to DirectVideo and settles cleanly if autoplay is blocked", () => {
+    vi.useFakeTimers();
+    try {
+      play(SAMPLE_VIDEO, { mode: "listen", at: 90, expand: true });
+      audio.currentTime = 90;
+      audio.emit("playing");
+
+      setMode("watch", false);
+      expect(getPlayer().switching).toBe(true);
+      expect(audio.paused).toBe(false);
+
+      // YouTube embed failed with 150 -> Watch extends handoff while DirectVideo boots.
+      extendWatchHandoff(14_000);
+      vi.advanceTimersByTime(6_000);
+      // Audio should STILL be carrying sound smoothly past the default 5.5s timeout!
+      expect(audio.paused).toBe(false);
+      expect(getPlayer().switching).toBe(true);
+
+      // If browser blocks async unmuted autoplay, embedAutoplayBlocked() settles cleanly on the video frame.
+      audio.currentTime = 96;
+      embedAutoplayBlocked();
+      expect(audio.paused).toBe(true);
+      expect(getPlayer().switching).toBe(false);
+      expect(getPlayer().playing).toBe(false);
+      expect(getPlayer().time).toBeCloseTo(96);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

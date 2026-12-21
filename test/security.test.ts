@@ -183,6 +183,12 @@ describe("auth & session tokens", () => {
     const mediaAllowed = await app.request(`/api/avatar/not-a-channel?mt=${encodeURIComponent(mediaToken)}`);
     expect(mediaAllowed.status).toBe(400);
 
+    // Media token must NOT grant access to /api/video/:id metadata, only /api/video/:id/stream.
+    const videoMetaBlocked = await app.request(`/api/video/dQw4w9WgXcQ?mt=${encodeURIComponent(mediaToken)}`);
+    expect(videoMetaBlocked.status).toBe(401);
+    const badStreamBlocked = await app.request(`/api/video/not-valid/stream?mt=${encodeURIComponent(mediaToken)}`);
+    expect(badStreamBlocked.status).toBe(401);
+
     // Native one-time code exchanges once and cannot be replayed.
     const code = createNativeAuthCode(user)!;
     const first = await app.request("/api/auth/native/exchange", {

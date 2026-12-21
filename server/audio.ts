@@ -5,9 +5,12 @@ import { cached, forget } from "./cache.ts";
 
 // Listen mode streams a video's audio track through this server so the phone can play it in a plain
 // <audio> element. Unlike a YouTube embed, an <audio> element keeps playing when the screen locks.
+// Direct Video fallback uses the same single yt-dlp resolution to relay a 720p/360p H.264 MP4 video
+// track whenever a channel disables YouTube embedding (errors 101 / 150 / 153).
 //
-// yt-dlp finds the audio stream (format 140: AAC in MP4, which every browser including iOS Safari plays).
-// The stream URL only works from the server's own IP, so we relay the bytes and support HTTP Range
+// yt-dlp resolves all formats in one JSON dump (audio format 140: AAC in MP4, plus H.264 MP4 video
+// tracks like 136/720p and 134/360p that every browser including iOS Safari decodes natively).
+// Stream URLs only work from the server's own IP, so we relay the bytes and support HTTP Range
 // requests, which Safari and iOS AVPlayer need to seek and to start playing at all.
 //
 // Two YouTube quirks this handles:
@@ -20,7 +23,7 @@ const VIDEO_ID = /^[\w-]{11}$/;
 // googlevideo throttles large range requests, so fetch upstream in chunks no bigger than this.
 const CHUNK = 8 * 1024 * 1024;
 const COOKIES_TMP = "/tmp/longform-yt-cookies.txt";
-const MAX_ACTIVE_RELAYS = 40;
+const MAX_ACTIVE_RELAYS = 80;
 
 function ytdlpBin(): string {
   return process.env.YTDLP_PATH || "yt-dlp";
@@ -100,6 +103,128 @@ export function resetAudioLimitsForTests(): void {
 }
 
 type Stream = { url: string; size: number; type: string };
+export type VideoStream = Stream & { height: number; hasAudio: boolean };
+export type VideoQuality = "720" | "360";
+type ResolvedMedia = {
+  audio: Stream;
+  video720: VideoStream | null;
+  video360: VideoStream | null;
+};
+
+export type RawYtdlpFormat = {
+  format_id?: string;
+  url?: string;
+  ext?: string;
+  protocol?: string;
+  vcodec?: string;
+  acodec?: string;
+  height?: number | null;
+  fps?: number | null;
+  tbr?: number | null;
+  filesize?: number | null;
+  filesize_approx?: number | null;
+  available_at?: number | null;
+};
+
+function streamSize(url: string, filesize?: number | null): number {
+  const direct = Number(filesize ?? 0);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  try {
+    const clen = Number(new URL(url).searchParams.get("clen") ?? 0);
+    return Number.isFinite(clen) && clen > 0 ? clen : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Pick the best direct HTTPS video stream at or below `maxHeight` from yt-dlp's `formats` array.
+ * Prefers H.264 (avc1) in MP4 so every browser including iOS Safari decodes it in hardware, and
+ * prefers <=30fps at the same height to halve bandwidth without sacrificing lecture slide clarity.
+ */
+export function pickVideoStream(formats: readonly RawYtdlpFormat[] | undefined, maxHeight: number): (VideoStream & { availableAt: number }) | null {
+  if (!Array.isArray(formats) || formats.length === 0) return null;
+
+  type Candidate = {
+    url: string;
+    size: number;
+    type: string;
+    height: number;
+    fps: number;
+    tbr: number;
+    hasAudio: boolean;
+    tier: number; // 0 = H.264 MP4, 1 = other MP4, 2 = WebM VP9/etc.
+    availableAt: number;
+  };
+
+  const candidates: Candidate[] = [];
+  for (const fmt of formats) {
+    if (!fmt || typeof fmt.url !== "string" || !fmt.url.startsWith("https://")) continue;
+    const proto = (fmt.protocol ?? "").toLowerCase();
+    if (proto && proto !== "https") continue;
+    if (/\.m3u8(?:$|\?)|\/manifest\//i.test(fmt.url)) continue;
+
+    const vcodec = (fmt.vcodec ?? "").toLowerCase();
+    if (!vcodec || vcodec === "none") continue;
+
+    const ext = (fmt.ext ?? "").toLowerCase();
+    if (ext !== "mp4" && ext !== "webm") continue;
+
+    const size = streamSize(fmt.url, fmt.filesize);
+    if (!size) continue;
+
+    const height = Number(fmt.height ?? 0);
+    const tier = ext === "mp4" && vcodec.startsWith("avc1") ? 0 : ext === "mp4" ? 1 : 2;
+    const hasAudio = Boolean(fmt.acodec && fmt.acodec.toLowerCase() !== "none");
+    candidates.push({
+      url: fmt.url,
+      size,
+      type: ext === "webm" ? "video/webm" : "video/mp4",
+      height: Number.isFinite(height) && height > 0 ? height : 0,
+      fps: Number.isFinite(Number(fmt.fps)) ? Number(fmt.fps) : 30,
+      tbr: Number.isFinite(Number(fmt.tbr)) ? Number(fmt.tbr) : Number.MAX_SAFE_INTEGER,
+      hasAudio,
+      tier,
+      availableAt: Number(fmt.available_at ?? 0) || 0,
+    });
+  }
+
+  if (candidates.length === 0) return null;
+
+  const bestTier = Math.min(...candidates.map((c) => c.tier));
+  const pool = candidates.filter((c) => c.tier === bestTier);
+  const fitting = pool.filter((c) => c.height > 0 && c.height <= maxHeight);
+  const chosenPool = fitting.length > 0 ? fitting : pool;
+
+  chosenPool.sort((a, b) => {
+    if (fitting.length > 0) {
+      // Highest resolution up to maxHeight first.
+      if (b.height !== a.height) return b.height - a.height;
+    } else {
+      // Only streams larger than maxHeight exist; pick the smallest one above it.
+      const ah = a.height || Number.MAX_SAFE_INTEGER;
+      const bh = b.height || Number.MAX_SAFE_INTEGER;
+      if (ah !== bh) return ah - bh;
+    }
+    // Prefer <=35fps (e.g. 720p30 over 720p60) to halve egress with identical slide clarity.
+    const aNormFps = a.fps <= 35 ? 0 : 1;
+    const bNormFps = b.fps <= 35 ? 0 : 1;
+    if (aNormFps !== bNormFps) return aNormFps - bNormFps;
+    // Lower bitrate / filesize tie-breaker at the same height.
+    if (a.tbr !== b.tbr) return a.tbr - b.tbr;
+    return a.size - b.size;
+  });
+
+  const best = chosenPool[0];
+  return {
+    url: best.url,
+    size: best.size,
+    type: best.type,
+    height: best.height,
+    hasAudio: best.hasAudio,
+    availableAt: best.availableAt,
+  };
+}
 
 let cookiesPathMemo: string | null | undefined;
 function cookiesPath(): string | null {
@@ -135,19 +260,42 @@ function ytdlpArgs(id: string): string[] {
   return args;
 }
 
-function resolve(id: string): Promise<Stream> {
+function resolveMedia(id: string): Promise<ResolvedMedia> {
   return cached(`audio:${id}`, 4 * 60 * 60_000, async () => {
     const { stdout } = await withYtdlpSlot(() =>
       run(ytdlpBin(), ytdlpArgs(id), { maxBuffer: 16 * 1024 * 1024, timeout: 45_000 }),
     );
-    const info = JSON.parse(stdout);
-    const url: string = info.url;
-    const size = Number(info.filesize ?? new URL(url).searchParams.get("clen"));
+    const info = JSON.parse(stdout) as {
+      url?: string;
+      filesize?: number | null;
+      ext?: string;
+      available_at?: number | null;
+      formats?: RawYtdlpFormat[];
+    };
+    const url = info.url;
+    const size = url ? streamSize(url, info.filesize) : 0;
     if (!url || !size) throw new Error("No audio stream found");
-    const wait = Number(info.available_at ?? 0) * 1000 - Date.now();
+
+    const v720 = pickVideoStream(info.formats, 720);
+    const v360 = pickVideoStream(info.formats, 360);
+
+    const availableAt = Math.max(
+      Number(info.available_at ?? 0) || 0,
+      v720?.availableAt ?? 0,
+      v360?.availableAt ?? 0,
+    );
+    const wait = availableAt * 1000 - Date.now();
     if (wait > 0) await new Promise((done) => setTimeout(done, Math.min(wait + 300, 10_000)));
+
     const types: Record<string, string> = { m4a: "audio/mp4", mp4: "audio/mp4", webm: "audio/webm", mp3: "audio/mpeg", ogg: "audio/ogg" };
-    return { url, size, type: types[info.ext] ?? "application/octet-stream" };
+    const stripAvail = (v: (VideoStream & { availableAt: number }) | null): VideoStream | null =>
+      v ? { url: v.url, size: v.size, type: v.type, height: v.height, hasAudio: v.hasAudio } : null;
+
+    return {
+      audio: { url, size, type: types[info.ext ?? ""] ?? "application/octet-stream" },
+      video720: stripAvail(v720),
+      video360: stripAvail(v360),
+    };
   }, { namespace: "audio", staleOnError: false, negativeTtlMs: 15_000 });
 }
 
@@ -155,7 +303,7 @@ function resolve(id: string): Promise<Stream> {
 export function warmAudio(id: string): void {
   if (!VIDEO_ID.test(id)) return;
   if (ytdlpInflight >= maxYtdlpConcurrent() && ytdlpWaiters.length >= Math.floor(maxYtdlpQueue() / 2)) return;
-  resolve(id).catch(() => {});
+  resolveMedia(id).catch(() => {});
 }
 
 export async function audioResponse(request: Request, id: string): Promise<Response> {
@@ -164,7 +312,7 @@ export async function audioResponse(request: Request, id: string): Promise<Respo
     return new Response("Audio relay busy; try again shortly", { status: 503, headers: { "Retry-After": "5" } });
   }
   try {
-    return await respond(request, id);
+    return await respond(request, id, (m) => m.audio);
   } catch (error) {
     if (error instanceof AudioBusyError) {
       return new Response("Audio resolver busy; try again shortly", { status: 503, headers: { "Retry-After": "5" } });
@@ -177,12 +325,46 @@ export async function audioResponse(request: Request, id: string): Promise<Respo
   }
 }
 
-async function respond(request: Request, id: string): Promise<Response> {
-  let stream = await resolve(id);
+export async function videoResponse(request: Request, id: string, quality: VideoQuality = "720"): Promise<Response> {
+  if (!VIDEO_ID.test(id)) return new Response("Bad video id", { status: 400 });
+  if (activeRelays >= MAX_ACTIVE_RELAYS) {
+    return new Response("Video relay busy; try again shortly", { status: 503, headers: { "Retry-After": "5" } });
+  }
+  try {
+    return await respond(request, id, (m) => {
+      const picked = quality === "360" ? (m.video360 ?? m.video720) : (m.video720 ?? m.video360);
+      if (!picked) throw new Error("No video stream found");
+      return picked;
+    }, (stream) => {
+      const vs = stream as VideoStream;
+      return {
+        "X-Video-Height": String(vs.height || 0),
+        "X-Video-Has-Audio": vs.hasAudio ? "1" : "0",
+      };
+    });
+  } catch (error) {
+    if (error instanceof AudioBusyError) {
+      return new Response("Video resolver busy; try again shortly", { status: 503, headers: { "Retry-After": "5" } });
+    }
+    if (!request.signal.aborted) {
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+      console.error(`[video-stream] ${id}: ${missing ? "yt-dlp is not installed (brew install yt-dlp)" : (error as Error).message.split("\n")[0]}`);
+    }
+    return new Response("Video unavailable for this video", { status: 502 });
+  }
+}
+
+async function respond(
+  request: Request,
+  id: string,
+  pick: (media: ResolvedMedia) => Stream,
+  extraHeaders?: (stream: Stream) => Record<string, string>,
+): Promise<Response> {
+  let stream = pick(await resolveMedia(id));
   // A cached stream URL can expire. When YouTube says so, look it up again (once) and carry on.
   const refresh = async () => {
     forget(`audio:${id}`);
-    stream = await resolve(id);
+    stream = pick(await resolveMedia(id));
     return stream.url;
   };
 
@@ -197,6 +379,7 @@ async function respond(request: Request, id: string): Promise<Response> {
     "Content-Length": String(end - start + 1),
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, max-age=3600",
+    ...(extraHeaders ? extraHeaders(stream) : {}),
   });
   if (range) headers.set("Content-Range", `bytes ${start}-${end}/${stream.size}`);
   if (request.method === "HEAD") {
