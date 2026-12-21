@@ -4,9 +4,8 @@ import type { NewsItem } from "./types";
  * Deterministic daily brief engine ($0, no LLM required).
  *
  * Groups items that cover the same real-world story (shared canonical URL or strong lexical overlap
- * across distinct sources) into "Key Events", extracts concise non-duplicate takeaways, classifies
- * stories into clean editorial topics, and balances single-source stories so high-volume wire feeds
- * never drown out lower-frequency publications.
+ * across distinct sources) into one, sorts them into topics, and takes turns between sources so
+ * high-volume wire feeds never drown out quieter publications.
  */
 
 export type NewsTopic = "tech" | "world" | "business" | "science";
@@ -19,24 +18,10 @@ export const NEWS_TOPIC_META: { id: "all" | NewsTopic; label: string }[] = [
   { id: "science", label: "Science" },
 ];
 
-export type EventCluster = {
-  id: string;
-  headline: string;
-  summary: string;
-  takeaways: string[];
-  latestAt: string;
-  image?: string;
-  imageRef?: { sourceId: string; itemId: string };
-  topic: NewsTopic;
-  sources: { id: string; title: string }[];
-  items: NewsItem[];
-};
-
 export type NewsStory = {
   id: string;
   headline: string;
   summary: string;
-  takeaways: string[];
   published: string;
   topic: NewsTopic;
   image?: string;
@@ -44,14 +29,6 @@ export type NewsStory = {
   sources: { id: string; title: string }[];
   lead: NewsItem;
   items: NewsItem[];
-  isEvent: boolean;
-};
-
-export type DailyBrief = {
-  events: EventCluster[];
-  insights: NewsItem[];
-  /** Unified, source-balanced Perplexity-style story stream (multi-source events first, then interleaved stories). */
-  stories: NewsStory[];
 };
 
 const STOPWORDS = new Set([
@@ -72,7 +49,7 @@ type Prepared = {
   entities: Set<string>;
 };
 
-export function buildDailyBrief(items: NewsItem[]): DailyBrief {
+export function buildDailyBrief(items: NewsItem[]): NewsStory[] {
   const ordered = [...items].sort((a, b) => Date.parse(b.published) - Date.parse(a.published) || a.id.localeCompare(b.id));
   const prepared: Prepared[] = ordered.map((item) => ({
     item,
@@ -147,88 +124,49 @@ export function buildDailyBrief(items: NewsItem[]): DailyBrief {
     }
   }
 
-  const events: EventCluster[] = [];
+  const events: NewsStory[] = [];
   const singles: NewsItem[] = [];
 
   for (const group of clusters) {
-    const distinctSources = uniqueSources(group.map((g) => g.item));
-    // A "Key Event" has multiple distinct sources covering the same story (or 2+ posts on the exact same link).
-    const sameLinkGroup = group.length >= 2 && group[0].canonicalUrl !== null && group.every((g) => g.canonicalUrl === group[0].canonicalUrl);
-    if (distinctSources.length >= 2 || sameLinkGroup) {
-      const clusterItems = group.map((g) => g.item);
-      const lead = pickLead(clusterItems);
-      const summary = bestSummary(clusterItems, lead);
-      const takeaways = buildTakeaways(clusterItems, lead);
-      const imgHolder = lead.image ? lead : clusterItems.find((it) => Boolean(it.image));
-      events.push({
-        id: `event:${lead.id}`,
-        headline: lead.title,
-        summary,
-        takeaways,
-        latestAt: clusterItems[0].published,
-        ...(imgHolder?.image ? { image: imgHolder.image, imageRef: { sourceId: imgHolder.sourceId, itemId: imgHolder.id } } : {}),
-        topic: classifyNewsTopic(clusterItems),
-        sources: distinctSources,
-        items: clusterItems,
-      });
-    } else {
-      // Collapse near-duplicate posts from the *same* source (keep the newest).
-      singles.push(group[0].item);
-    }
+    const items = group.map((g) => g.item);
+    const sameLink = group.length > 1 && group[0].canonicalUrl !== null && group.every((g) => g.canonicalUrl === group[0].canonicalUrl);
+    if (sameLink || uniqueSources(items).length > 1) events.push(toStory(items));
+    // Near-duplicate posts from one source collapse to the newest.
+    else singles.push(items[0]);
   }
 
-  // Sort events by breadth (more distinct sources first), then recency.
-  events.sort((a, b) => b.sources.length - a.sources.length || Date.parse(b.latestAt) - Date.parse(a.latestAt));
+  // Stories several sources cover come first, widest coverage on top. The rest take turns by source.
+  events.sort((a, b) => b.sources.length - a.sources.length || Date.parse(b.published) - Date.parse(a.published));
+  const stories = [...events, ...balanceBySource(singles).map((item) => toStory([item]))];
 
-  // Insights: chronological single-source items.
-  const insights = [...singles].sort((a, b) => Date.parse(b.published) - Date.parse(a.published));
-
-  // Unified Perplexity Discover stories: multi-source events first, followed by round-robin source-balanced stories.
-  const eventStories: NewsStory[] = events.map((ev) => ({
-    id: ev.id,
-    headline: ev.headline,
-    summary: ev.summary,
-    takeaways: ev.takeaways,
-    published: ev.latestAt,
-    topic: ev.topic,
-    ...(ev.image ? { image: ev.image, imageRef: ev.imageRef } : {}),
-    sources: ev.sources,
-    lead: pickLead(ev.items),
-    items: ev.items,
-    isEvent: true,
-  }));
-
-  const balancedSingles = balanceBySource(insights);
-  const singleStories: NewsStory[] = balancedSingles.map((item) => ({
-    id: item.id,
-    headline: item.title,
-    summary: cleanSummary(item),
-    takeaways: [],
-    published: item.published,
-    topic: classifyNewsTopic([item]),
-    ...(item.image ? { image: item.image, imageRef: { sourceId: item.sourceId, itemId: item.id } } : {}),
-    sources: [{ id: item.sourceId, title: item.sourceTitle }],
-    lead: item,
-    items: [item],
-    isEvent: false,
-  }));
-
-  // Ensure the very first story (Hero) is visual when possible without displacing a major multi-source story.
-  const stories = [...eventStories, ...singleStories];
+  // Lead with a picture when possible, without displacing a story several sources cover.
   if (stories.length > 1 && !stories[0].image) {
-    const heroIdx = stories.slice(0, 6).findIndex((s) => Boolean(s.image) && (s.isEvent || !stories[0].isEvent));
-    if (heroIdx > 0) {
-      const [hero] = stories.splice(heroIdx, 1);
-      stories.unshift(hero);
-    }
+    const hero = stories.slice(0, events.length ? Math.min(6, events.length) : 6).findIndex((s) => s.image);
+    if (hero > 0) stories.unshift(...stories.splice(hero, 1));
   }
+  return stories;
+}
 
-  return { events, insights, stories };
+/** `items` are newest first. */
+function toStory(items: NewsItem[]): NewsStory {
+  const lead = pickLead(items);
+  const pictured = lead.image ? lead : items.find((item) => item.image);
+  return {
+    id: items.length > 1 ? `event:${lead.id}` : lead.id,
+    headline: lead.title,
+    summary: cleanSummary(lead) || items.map(cleanSummary).find(Boolean) || "",
+    published: items[0].published,
+    topic: classifyNewsTopic(items),
+    ...(pictured ? { image: pictured.image, imageRef: { sourceId: pictured.sourceId, itemId: pictured.id } } : {}),
+    sources: uniqueSources(items),
+    lead,
+    items,
+  };
 }
 
 /**
  * Round-robin interleave across sources so high-frequency wire accounts (e.g. 30 posts/day)
- * never flood the top of the Discover feed ahead of quieter publications.
+ * never flood the top of the brief ahead of quieter publications.
  */
 export function balanceBySource(items: NewsItem[]): NewsItem[] {
   if (items.length <= 1) return items;
@@ -266,7 +204,7 @@ const TECH_KW_RE = /\b(?:ai|artificial intelligence|openai|anthropic|claude|gemi
 const BUSINESS_KW_RE = /\b(?:fed|federal reserve|inflation|interest rate|interest rates|stock|stocks|shares|market|markets|wall street|treasury|gdp|tariff|tariffs|ipo|merger|acquisition|earnings|revenue|billion|trillion|economy|economic|recession|central bank|oil price|crypto|bitcoin|penthouse|housing|trade boom)\b/i;
 const SCIENCE_KW_RE = /\b(?:nasa|space|asteroid|planet|galaxy|physics|quantum|biology|genome|protein|vaccine|clinical trial|cancer|climate|carbon|fusion|solar|neuroscience|archaeolog|fossil|species|researchers|scientists|study finds|telescope|earthquake)\b/i;
 
-/** Deterministic, zero-cost topic classifier for Perplexity-style topic tabs. */
+/** Deterministic, zero-cost topic classifier for the topic chips. */
 export function classifyNewsTopic(items: NewsItem[]): NewsTopic {
   const lead = items[0];
   if (!lead) return "world";
@@ -373,17 +311,6 @@ function leadScore(item: NewsItem): number {
   return score;
 }
 
-function bestSummary(items: NewsItem[], lead: NewsItem): string {
-  const primary = cleanSummary(lead);
-  if (primary) return primary;
-  for (const item of items) {
-    if (item.id === lead.id) continue;
-    const alt = cleanSummary(item);
-    if (alt) return alt;
-  }
-  return "";
-}
-
 function cleanSummary(item: NewsItem): string {
   const body = item.text
     .replace(/https?:\/\/\S+/gi, " ")
@@ -401,28 +328,6 @@ function cleanSummary(item: NewsItem): string {
   const sentences = splitSentences(withoutTitle);
   const picked = sentences.length ? sentences.slice(0, 2).join(" ") : withoutTitle;
   return picked.length > 240 ? `${picked.slice(0, 238).trimEnd()}…` : picked;
-}
-
-function buildTakeaways(items: NewsItem[], lead: NewsItem): string[] {
-  const leadTokens = tokenize(`${lead.title} ${lead.text.slice(0, 200)}`);
-  const out: string[] = [];
-  const usedSources = new Set<string>([lead.sourceId]);
-
-  for (const item of items) {
-    if (usedSources.has(item.sourceId)) continue;
-    const candidate = cleanSummary(item) || (item.title.length >= 28 ? item.title : splitSentences(item.text)[0] ?? "");
-    if (!candidate) continue;
-    const tokens = tokenize(candidate);
-    let overlap = 0;
-    for (const t of tokens) if (leadTokens.has(t)) overlap++;
-    // Only include as an extra bullet if it adds a genuinely new detail or angle.
-    if (tokens.size > 0 && overlap / tokens.size < 0.72) {
-      out.push(`${item.sourceTitle}: ${candidate.length > 150 ? `${candidate.slice(0, 148).trimEnd()}…` : candidate}`);
-      usedSources.add(item.sourceId);
-    }
-    if (out.length >= 3) break;
-  }
-  return out;
 }
 
 function splitSentences(text: string): string[] {

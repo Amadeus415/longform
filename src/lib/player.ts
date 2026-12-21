@@ -175,10 +175,6 @@ export function attachEmbed(next: Embed | null, videoId?: string): void {
   embedVideoId = next ? (videoId ?? ps.video?.id ?? null) : null;
 }
 
-export function getAttachedEmbedVideoId(): string | null {
-  return embed ? embedVideoId : null;
-}
-
 export function shouldAutoplayWatch(): boolean {
   if (handoff?.to === "watch") return handoff.wantPlay;
   return wantWatchPlay;
@@ -744,21 +740,13 @@ export function setMode(mode: Mode, remember = true, options?: { autoplay?: bool
   }
 }
 
-/** Done with this one: it counts as finished (and leaves the feed if "Hide finished" is on). */
-export function markFinished(): void {
-  if (!ps.video) return;
-  const d = ps.duration || ps.video.seconds || 0;
-  if (d) saveProgress(ps.video, d, d);
-  close();
-}
-
 export function toggle(): void {
   haptic("light");
   if (ps.playing) pause();
   else resume();
 }
 
-export function resume(): void {
+function resume(): void {
   if (!ps.video) return;
   if (handoff) {
     handoff.wantPlay = true;
@@ -772,7 +760,7 @@ export function resume(): void {
   }
 }
 
-export function pause(): void {
+function pause(): void {
   if (handoff) {
     clearHandoff();
     audio?.pause();
@@ -961,7 +949,7 @@ export function close(): void {
   if (typeof navigator !== "undefined" && "mediaSession" in navigator) navigator.mediaSession.metadata = null;
 }
 
-export function currentTime(): number {
+function currentTime(): number {
   if (handoff?.to === "watch") {
     if (audioPlayingCurrentVideo()) return audio.currentTime || ps.time;
     return handoff.targetTime;

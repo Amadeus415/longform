@@ -34,7 +34,7 @@ export type Settings = {
   continueOnLock: boolean;
 };
 
-export type SyncedDiscoverEdition = {
+type SyncedDiscoverEdition = {
   editionDay: string;
   lockedIds: string[];
 };
@@ -64,7 +64,7 @@ export type State = SyncedState & {
   newsFeeds: Record<string, NewsSourceFeed>;
 };
 
-export const SYNCED_KEYS: (keyof SyncedState)[] = [
+const SYNCED_KEYS: (keyof SyncedState)[] = [
   "channels",
   "blockedChannels",
   "history",
@@ -467,15 +467,6 @@ export function markNewsRead(ids: string[]): void {
   });
 }
 
-export function markNewsUnread(ids: string[]): void {
-  if (!ids.length) return;
-  setState((s) => {
-    const next = { ...s.newsRead };
-    for (const id of ids) delete next[id];
-    return { newsRead: next };
-  });
-}
-
 // ---------- progress & settings (with automatic pruning) ----------
 
 function pruneProgress(map: Record<string, Progress>): Record<string, Progress> {
@@ -529,24 +520,16 @@ export function updateSettings(patch: Partial<Settings>): void {
 
 // ---------- video ratings (1–10, with deletion tombstones) ----------
 
-export function rateVideo(
-  video: Video,
-  rawScore: number,
-  options?: { note?: string; judgment?: LlmJudgment },
-): VideoRating | null {
+export function rateVideo(video: Video, rawScore: number, knownJudgment?: LlmJudgment): VideoRating | null {
   const score = normalizeRatingScore(rawScore);
   if (score === null || !video?.id) return null;
   const existing = state.ratings[video.id];
-  const judgment = options?.judgment ?? lookupJudgment(video.id, currentRules(), state.judgments);
-  const note =
-    options && "note" in options
-      ? options.note?.trim().slice(0, 280) || undefined
-      : existing?.note;
+  const judgment = knownJudgment ?? lookupJudgment(video.id, currentRules(), state.judgments);
   const entry: VideoRating = {
     videoId: video.id,
     score,
     ratedAt: Date.now(),
-    ...(note ? { note } : {}),
+    ...(existing?.note ? { note: existing.note } : {}),
     title: video.title || existing?.title || "",
     channel: video.channel || existing?.channel || "",
     channelId: video.channelId || existing?.channelId || "",

@@ -12,7 +12,7 @@ import {
 } from "./lib/api";
 import { refreshDiscover, refreshDiscoverStatus } from "./lib/discover";
 import { refreshFeeds } from "./lib/feed";
-import { navigate, tabOf, useRoute } from "./lib/nav";
+import { navigate, tabOf, useRoute, type Tab } from "./lib/nav";
 import {
   closeAuthBrowser,
   hideSplashScreen,
@@ -34,29 +34,20 @@ import { ActionHost, Icon, Toasts, type IconName } from "./views/ui";
 const loadNews = () => import("./views/News");
 const loadAlgorithm = () => import("./views/Algorithm");
 const loadLibrary = () => import("./views/Library");
-const loadChannels = () => import("./views/Channels");
 const loadChannel = () => import("./views/Channel");
-const loadNewsSources = () => import("./views/NewsSources");
-const loadOnboarding = () => import("./views/Onboarding");
 
 const News = lazy(() => loadNews().then((m) => ({ default: m.News })));
 const Algorithm = lazy(() => loadAlgorithm().then((m) => ({ default: m.Algorithm })));
 const Library = lazy(() => loadLibrary().then((m) => ({ default: m.Library })));
-const Channels = lazy(() => loadChannels().then((m) => ({ default: m.Channels })));
+const Channels = lazy(() => import("./views/Channels").then((m) => ({ default: m.Channels })));
 const Channel = lazy(() => loadChannel().then((m) => ({ default: m.Channel })));
-const NewsSources = lazy(() => loadNewsSources().then((m) => ({ default: m.NewsSources })));
-const Onboarding = lazy(() => loadOnboarding().then((m) => ({ default: m.Onboarding })));
+const Ratings = lazy(() => import("./views/Ratings").then((m) => ({ default: m.Ratings })));
+const NewsSources = lazy(() => import("./views/NewsSources").then((m) => ({ default: m.NewsSources })));
+const Onboarding = lazy(() => import("./views/Onboarding").then((m) => ({ default: m.Onboarding })));
 
-const PREFETCH_BY_TAB: Partial<Record<"feed" | "news" | "algorithm" | "library", () => Promise<unknown>>> = {
-  news: loadNews,
-  algorithm: loadAlgorithm,
-  library: loadLibrary,
-};
-
-const TABS: { id: "feed" | "news" | "algorithm" | "library"; label: string; icon: IconName; active: IconName }[] = [
+const TABS: { id: Tab; label: string; icon: IconName; active: IconName }[] = [
   { id: "feed", label: "Videos", icon: "home", active: "homeFill" },
   { id: "news", label: "News", icon: "news", active: "newsFill" },
-  { id: "algorithm", label: "Algorithm", icon: "algorithm", active: "algorithm" },
   { id: "library", label: "Library", icon: "you", active: "you" },
 ];
 
@@ -361,7 +352,6 @@ export function App() {
             key={t.id}
             className={`tab${tab === t.id ? " on" : ""}`}
             onClick={() => navigate(t.id)}
-            onPointerEnter={() => PREFETCH_BY_TAB[t.id]?.().catch(() => {})}
             aria-current={tab === t.id ? "page" : undefined}
           >
             <Icon name={tab === t.id ? t.active : t.icon} strong={tab === t.id} />
@@ -377,18 +367,16 @@ export function App() {
           {route === "algorithm" && <Algorithm />}
           {route === "library" && (
             <Library
-              authProtected={auth.protected}
-              authEmail={auth.email}
-              authName={auth.name}
-              syncEnabled={auth.syncEnabled}
+              account={auth.syncEnabled ? auth.name || auth.email || "Cloud sync" : undefined}
               serverUrl={auth.serverUrl}
-              onSignOut={signOut}
-              onChangeServer={isNative() ? changeServer : undefined}
+              onSignOut={auth.protected ? signOut : undefined}
+              onChangeServer={isNative() && auth.serverUrl ? changeServer : undefined}
             />
           )}
           {route === "library/channels" && <Channels />}
           {route.startsWith("channel/") && <Channel key={route} id={route.slice("channel/".length)} />}
           {route === "library/sources" && <NewsSources />}
+          {route === "library/ratings" && <Ratings />}
         </Suspense>
       </main>
 
@@ -400,7 +388,6 @@ export function App() {
             key={t.id}
             className={`tab${tab === t.id ? " on" : ""}`}
             onClick={() => navigate(t.id)}
-            onTouchStart={() => PREFETCH_BY_TAB[t.id]?.().catch(() => {})}
             aria-current={tab === t.id ? "page" : undefined}
           >
             <Icon name={tab === t.id ? t.active : t.icon} strong={tab === t.id} />

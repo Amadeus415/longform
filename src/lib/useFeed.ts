@@ -54,10 +54,10 @@ export function rankAndDiversifyDiscover(
   rules: Rules,
   judgments: Readonly<Record<string, LlmJudgment>>,
   personalScores: Readonly<Record<string, PersonalScore>>,
-  options?: { lockedEditionIds?: string[]; allowCanonicalFallback?: boolean },
+  options?: { lockedEditionIds?: string[] },
 ): { shown: Video[]; overflow: Hidden[] } {
   const scored = candidates.map((v) => {
-    const j = lookupJudgment(v.id, rules, judgments, Boolean(options?.allowCanonicalFallback));
+    const j = lookupJudgment(v.id, rules, judgments);
     const p = personalScores[v.id];
     const effective = p?.effectiveScore ?? j?.score ?? 5;
     const cbPenalty = j?.clickbait && j.clickbait >= 6 ? (j.clickbait - 5) * 4 : 0;
@@ -152,7 +152,7 @@ export function rankAndDiversifyDiscover(
 }
 
 /** Everything the screens need to know about the feed, derived from the store by the two-stage filter. */
-export function useFeed(rulesOverride?: Rules) {
+export function useFeed() {
   const feeds = useStore((s) => s.feeds);
   const discover = useStore((s) => s.discover);
   const discoverEdition = useStore((s) => s.discoverEdition);
@@ -161,9 +161,8 @@ export function useFeed(rulesOverride?: Rules) {
   const blockedChannels = useStore((s) => s.blockedChannels);
   const progress = useStore((s) => s.progress);
   const ratings = useStore((s) => s.ratings);
-  const history = useStore((s) => s.history);
   const discoverStatus = useDiscoverStatus();
-  const rules = rulesOverride ?? currentRules({ history } as never);
+  const rules = useStore(currentRules);
 
   const subscribed = useMemo(() => new Set(channels.map((c) => c.id)), [channels]);
   const subscribedNames = useMemo(
@@ -246,14 +245,6 @@ export function useFeed(rulesOverride?: Rules) {
     [followingAll, rules, filterContext],
   );
 
-  const followingUncapped = useMemo(
-    () =>
-      rules.maxPerChannel > 0
-        ? applyRules(followingAll, { ...rules, maxPerChannel: 0 }, filterContext).shown
-        : followingResult.shown,
-    [followingAll, rules, filterContext, followingResult.shown],
-  );
-
   const today = dayKey();
   const syncedLockedIds =
     discoverEdition && discoverEdition.editionDay === today && discoverEdition.lockedIds.length
@@ -265,23 +256,22 @@ export function useFeed(rulesOverride?: Rules) {
     const res = applyRules(discoverAll, rules, filterContext);
     // Always honor today's locked edition IDs once sealed (from local discover or synced across devices),
     // so finishing a pick NEVER backfills an endless stream!
-    const hasLocked = !rulesOverride && Boolean(effectiveLockedIds?.length);
     const { shown, overflow } = rankAndDiversifyDiscover(res.shown, rules, judgments, personalScores, {
-      lockedEditionIds: hasLocked ? effectiveLockedIds : undefined,
+      lockedEditionIds: effectiveLockedIds,
     });
     return {
       shown,
       hidden: [...res.hidden, ...overflow],
       pending: res.pending,
     };
-  }, [discoverAll, rules, filterContext, judgments, personalScores, effectiveLockedIds, rulesOverride]);
+  }, [discoverAll, rules, filterContext, judgments, personalScores, effectiveLockedIds]);
 
   // Lock today's daily edition as soon as EITHER:
   // (a) the daily cap is filled (`shown.length >= discoverLimit`), OR
   // (b) all remaining pending candidates are exhausted / judge unavailable / errored / `pending.length === 0`.
   // That guarantees a single blocked/omitted candidate or exhausted quota NEVER disables the finite edition lock!
   useEffect(() => {
-    if (rulesOverride || !discover || !rules.discoverEnabled) return;
+    if (!discover || !rules.discoverEnabled) return;
     if (effectiveLockedIds?.length) return;
     if (discoverResult.shown.length === 0) return;
     const capFilled = discoverResult.shown.length >= rules.discoverLimit;
@@ -303,7 +293,6 @@ export function useFeed(rulesOverride?: Rules) {
         : {},
     );
   }, [
-    rulesOverride,
     discover,
     rules.discoverEnabled,
     rules.discoverLimit,
@@ -348,23 +337,19 @@ export function useFeed(rulesOverride?: Rules) {
   }, [all, rules, activeJudgments]);
 
   useEffect(() => {
-    if (rulesOverride || !rules.llm.enabled || !all.length) return;
+    if (!rules.llm.enabled || !all.length) return;
     if (discoverStatus.judgeAvailable === false) return;
     const timer = setTimeout(() => {
       judgeFeedVideos([...discoverAll, ...followingAll], rules).catch(() => {});
     }, 300);
     return () => clearTimeout(timer);
-  }, [unjudgedFingerprint, rulesOverride, discoverStatus.judgeAvailable]);
+  }, [unjudgedFingerprint, discoverStatus.judgeAvailable]);
 
   return {
     all,
-    followingAll,
-    discoverAll,
     rules,
     shown,
     shownFollowing: followingResult.shown,
-    shownFollowingAll: followingUncapped,
-    channelOverflow: followingResult.channelOverflow,
     shownDiscover: discoverResult.shown,
     hidden,
     pending,
@@ -372,9 +357,6 @@ export function useFeed(rulesOverride?: Rules) {
     progress,
     discover,
     judgments: activeJudgments,
-    personalScores,
-    tasteProfile,
-    blockedChannels,
   };
 }
 

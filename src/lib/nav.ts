@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
 
-// Four tabs, two Library sub-pages, and a page per channel, kept in the URL hash so Back and reloads behave.
+// Three tabs, the pages under Library, and a page per channel, kept in the URL hash so Back and reloads behave.
 
-export type Route = "feed" | "news" | "algorithm" | "library" | "library/channels" | "library/sources" | `channel/${string}`;
-const ROUTES: Route[] = ["feed", "news", "algorithm", "library", "library/channels", "library/sources"];
+export type Tab = "feed" | "news" | "library";
+export type Route = Tab | "algorithm" | "library/channels" | "library/sources" | "library/ratings" | `channel/${string}`;
+const ROUTES: Route[] = ["feed", "news", "library", "algorithm", "library/channels", "library/sources", "library/ratings"];
 const CHANNEL_ROUTE = /^channel\/UC[\w-]{22}$/;
 
 function read(): Route {
@@ -16,8 +17,8 @@ const listeners = new Set<() => void>();
 const scrollBy = new Map<Route, number>();
 let moved = false; // whether Back would stay inside the app
 
-/** Something the next screen should do on arrival, such as searching for a channel or source, or the name of a channel still loading. */
-export let intent: { channelQuery?: string; channelTitle?: string; sourceQuery?: string; algorithmTab?: "videos" | "news" } = {};
+/** Something the next screen should do on arrival, such as searching for a channel, or the name of a channel still loading. */
+export let intent: { channelQuery?: string; channelTitle?: string; algorithmTab?: "videos" | "news" } = {};
 
 if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => {
@@ -39,7 +40,7 @@ export function navigate(next: Route, nextIntent: typeof intent = {}): void {
     window.scrollTo({ top: 0, behavior: "smooth" }); // tapping the current tab scrolls to the top
     return;
   }
-  if (next.startsWith("library/") || next.startsWith("channel/")) scrollBy.delete(next);
+  if (next !== tabOf(next)) scrollBy.delete(next); // sub-pages open at the top
   location.hash = next === "feed" ? "" : next;
 }
 
@@ -50,10 +51,10 @@ export function openChannel(id: string, title: string): void {
 
 export function goBack(): void {
   if (moved) history.back();
-  else navigate("feed");
+  else navigate(tabOf(route));
 }
 
-export function tabOf(r: Route): "feed" | "news" | "algorithm" | "library" {
-  if (r.startsWith("channel/")) return "feed";
-  return r.startsWith("library") ? "library" : (r as "feed" | "news" | "algorithm");
+export function tabOf(r: Route): Tab {
+  if (r === "feed" || r.startsWith("channel/")) return "feed";
+  return r === "news" ? "news" : "library";
 }

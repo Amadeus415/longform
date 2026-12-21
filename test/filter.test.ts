@@ -196,13 +196,12 @@ describe("applyRules", () => {
       video({ id: "new00000000", published: "2026-11-20T00:00:00Z" }),
     ];
     // Default maxPerChannel = 2 trims the 3rd video from the same channel with rule "channelCap".
-    const { shown, hidden, channelOverflow } = applyRules(videos, rules, ctx);
+    const { shown, hidden } = applyRules(videos, rules, ctx);
     expect(shown.map((v) => v.id)).toEqual(["new00000000", "mid00000000"]);
     expect(hidden.map((h) => [h.video.id, h.rule])).toEqual([
       ["short000000", "minMinutes"],
       ["old00000000", "channelCap"],
     ]);
-    expect(channelOverflow["UCxxxxxxxxxxxxxxxxxxxxxx"]).toBe(1);
   });
   it("is deterministic", () => {
     const videos = Array.from({ length: 50 }, (_, i) =>

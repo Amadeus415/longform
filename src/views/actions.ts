@@ -1,5 +1,4 @@
 import { refreshFeeds } from "../lib/feed";
-import { openChannel } from "../lib/nav";
 import { openExternalUrl } from "../lib/native";
 import { play } from "../lib/player";
 import { addChannels, blockChannel, getState, removeChannel, saveProgress, setState, unblockChannel } from "../lib/store";
@@ -7,7 +6,7 @@ import type { LlmJudgment, Video } from "../lib/types";
 import { openRatingSheet } from "./Rating";
 import { showActions, span, toast, type Action } from "./ui";
 
-/** The ⋯ menu for a video, shared by the feed, search, and hidden list. */
+/** The ⋯ menu for a video. Tapping the video already plays it your usual way, so this offers the other one. */
 export function openVideoActions(video: Video, judgment?: LlmJudgment): void {
   const state = getState();
   const progress = state.progress[video.id];
@@ -18,11 +17,12 @@ export function openVideoActions(video: Video, judgment?: LlmJudgment): void {
   const aiTag = judgment ? `AI ${judgment.score}/10${judgment.category ? ` · ${judgment.category}` : ""}` : undefined;
 
   const actions: Action[] = [
-    { icon: "headphones", label: "Listen", run: () => play(video, { mode: "listen" }) },
-    { icon: "video", label: "Watch video", run: () => play(video, { mode: "watch" }) },
+    state.settings.mode === "watch"
+      ? { icon: "headphones", label: "Listen instead", run: () => play(video, { mode: "listen" }) }
+      : { icon: "video", label: "Watch instead", run: () => play(video, { mode: "watch" }) },
     {
       icon: rating ? "starFill" : "star",
-      label: rating ? `Edit rating (${rating.score}/10)` : "Rate video (1–10)",
+      label: rating ? `Change rating (${rating.score}/10)` : "Rate",
       run: () => openRatingSheet(video, judgment),
     },
     progress?.done
@@ -32,7 +32,6 @@ export function openVideoActions(video: Video, judgment?: LlmJudgment): void {
   ];
 
   if (video.channelId) {
-    actions.push({ icon: "list", label: `All episodes from ${video.channel}`, run: () => openChannel(video.channelId, video.channel) });
     if (isFollowed) {
       actions.push({
         icon: "unfollow",
@@ -90,7 +89,7 @@ export function follow(id: string, title: string): void {
   toast(`Following ${title}`);
 }
 
-export function hideChannel(id: string, title: string): void {
+function hideChannel(id: string, title: string): void {
   blockChannel({ id, title });
   toast(`Hidden ${title}`, {
     label: "Undo",

@@ -91,16 +91,6 @@ export type VideoRating = {
   aiReason?: string;
 };
 
-export type CalibrationExample = {
-  title: string;
-  channel: string;
-  userScore: number;
-  aiScore?: number;
-  note?: string;
-  seconds?: number | null;
-  source?: "following" | "discover";
-};
-
 export type DiscoverFeed = {
   mode: "home" | "related";
   /** Calendar day key ("YYYY-MM-DD") for calm daily edition cadence. */

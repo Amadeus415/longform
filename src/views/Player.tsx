@@ -32,7 +32,7 @@ import {
 import { currentRules, getState, useStore } from "../lib/store";
 import type { Chapter, Video } from "../lib/types";
 import { finish } from "./actions";
-import { InlineRatingBar, openRatingSheet } from "./Rating";
+import { InlineRating } from "./Rating";
 import { Avatar, Frame, Icon, Segmented, ago, showActions } from "./ui";
 
 // ---------- MiniPlayer (granular subscriptions so timeupdate never re-renders the whole bar) ----------
@@ -107,9 +107,8 @@ export function PlayerSheet() {
 
   const rate = useStore((s) => s.settings.rate);
   const theme = useStore((s) => s.settings.theme);
-  const history = useStore((s) => s.history);
+  const rules = useStore(currentRules);
   const judgments = useStore((s) => s.judgments);
-  const ratings = useStore((s) => s.ratings);
 
   const panel = useRef<HTMLDivElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
@@ -217,8 +216,7 @@ export function PlayerSheet() {
   const chapters = video.chapters ?? [];
   const hasChapters = chapters.length > 0;
   const effectiveDuration = duration || video.seconds || 0;
-  const judgment = lookupJudgment(video.id, currentRules({ history } as never), judgments);
-  const existingRating = ratings[video.id];
+  const judgment = lookupJudgment(video.id, rules, judgments);
 
   // Drag down from the top area (or anywhere while scrolled to the top) to minimize.
   const onPointerDown = (e: React.PointerEvent) => {
@@ -285,13 +283,7 @@ export function PlayerSheet() {
       title: video.title,
       subtitle: video.channel,
       actions: [
-        {
-          icon: existingRating ? "starFill" : "star",
-          label: existingRating ? `Edit rating (${existingRating.score}/10)` : "Rate video (1–10)",
-          run: () => openRatingSheet(video, judgment),
-        },
-        { icon: "done", label: "Mark as finished", run: done },
-        { icon: "close", label: "Stop & close player", run: stop },
+        { icon: "close", label: "Stop playing", run: stop },
         {
           icon: "external",
           label: "Open in YouTube",
@@ -371,11 +363,7 @@ export function PlayerSheet() {
                   <button className="watch-pill icon-only" onClick={() => (haptic("light"), skip(30))} aria-label="Forward 30 seconds">
                     <Icon name="forward" size={22} label="30" />
                   </button>
-                  {hasChapters ? (
-                    <ActiveSectionChip chapters={chapters} onOpenSections={scrollToSections} />
-                  ) : (
-                    <span className="watch-spacer" />
-                  )}
+                  <span className="watch-spacer" />
                   <button className="watch-pill icon-only" onClick={done} aria-label="Mark as finished" title="Mark as finished">
                     <Icon name="done" size={20} />
                   </button>
@@ -434,23 +422,23 @@ export function PlayerSheet() {
                 </>
               )}
 
-              <InlineRatingBar video={video} judgment={judgment} />
+              <InlineRating video={video} judgment={judgment} />
 
-              {/* Mobile / Audio inline breakdown */}
+              {/* Chapters sit under the player on phones and in Audio */}
               {hasChapters && !watching && (
-                <ChaptersBreakdown refEl={sectionsRef} chapters={chapters} duration={effectiveDuration} />
+                <Chapters refEl={sectionsRef} chapters={chapters} duration={effectiveDuration} />
               )}
               {hasChapters && watching && (
                 <div className="chapters-mobile-slot">
-                  <ChaptersBreakdown refEl={sectionsRef} chapters={chapters} duration={effectiveDuration} />
+                  <Chapters refEl={sectionsRef} chapters={chapters} duration={effectiveDuration} />
                 </div>
               )}
             </div>
 
-            {/* Desktop side-by-side breakdown panel in Watch mode */}
+            {/* …and beside it when watching on a wide screen */}
             {hasChapters && watching && (
-              <aside className="player-aside" aria-label="Video sections">
-                <ChaptersBreakdown chapters={chapters} duration={effectiveDuration} compact />
+              <aside className="player-aside" aria-label="Chapters">
+                <Chapters chapters={chapters} duration={effectiveDuration} compact />
               </aside>
             )}
           </div>
@@ -459,46 +447,6 @@ export function PlayerSheet() {
     </div>
   );
 }
-
-// ---------- Active Section Chip (Watch Action Strip) ----------
-
-const ActiveSectionChip = memo(function ActiveSectionChip({
-  chapters,
-  onOpenSections,
-}: {
-  chapters: readonly Chapter[];
-  onOpenSections: () => void;
-}) {
-  const current = usePlayer((p) => activeChapterIndex(chapters, p.time));
-  const idx = current >= 0 ? current : 0;
-  const [, title] = chapters[idx];
-
-  return (
-    <div className="watch-section-group">
-      <button
-        className="watch-pill icon-only"
-        onClick={() => stepChapter(-1)}
-        aria-label="Previous section"
-        title="Previous section ([)"
-      >
-        <Icon name="left" size={18} />
-      </button>
-      <button className="watch-section-pill" onClick={onOpenSections} title={title}>
-        <span className="watch-section-num">{idx + 1}/{chapters.length}</span>
-        <span className="watch-section-title">{title}</span>
-      </button>
-      <button
-        className="watch-pill icon-only"
-        disabled={idx >= chapters.length - 1}
-        onClick={() => stepChapter(1)}
-        aria-label="Next section"
-        title="Next section (])"
-      >
-        <Icon name="right" size={18} />
-      </button>
-    </div>
-  );
-});
 
 // ---------- Audio Scrubber with Chapter Notches & Live Section Preview ----------
 
@@ -552,31 +500,7 @@ const Scrubber = memo(function Scrubber({
   return (
     <div className={`scrubber${drag !== null ? " scrubbing" : ""}`}>
       {chapters.length > 0 && currentTitle && (
-        <div className="scrubber-chapter-row">
-          <button
-            type="button"
-            className="scrubber-chapter-step"
-            onClick={() => stepChapter(-1)}
-            aria-label="Previous section"
-          >
-            <Icon name="left" size={15} />
-          </button>
-          <button type="button" className="scrubber-chapter-label" onClick={onOpenSections}>
-            <span className="scrubber-chapter-idx">
-              {chapterIdx + 1}/{chapters.length}
-            </span>
-            <span className="scrubber-chapter-name">{currentTitle}</span>
-          </button>
-          <button
-            type="button"
-            className="scrubber-chapter-step"
-            disabled={chapterIdx >= chapters.length - 1}
-            onClick={() => stepChapter(1)}
-            aria-label="Next section"
-          >
-            <Icon name="right" size={15} />
-          </button>
-        </div>
+        <button type="button" className="scrubber-chapter-label" onClick={onOpenSections}>{currentTitle}</button>
       )}
 
       <div className="scrubber-track-wrap">
@@ -622,7 +546,7 @@ const Scrubber = memo(function Scrubber({
   );
 });
 
-// ---------- Video Breakdown / Sections ----------
+// ---------- Chapters ----------
 
 function ActiveSectionFill({
   chapters,
@@ -637,48 +561,7 @@ function ActiveSectionFill({
   return <span className="chapter-fill" style={{ transform: `scaleX(${frac})` }} aria-hidden="true" />;
 }
 
-const BreakdownTimeline = memo(function BreakdownTimeline({
-  chapters,
-  duration,
-  current,
-}: {
-  chapters: readonly Chapter[];
-  duration: number;
-  current: number;
-}) {
-  const segments = useMemo(() => {
-    const total = Math.max(duration, chapters[chapters.length - 1]?.[0] ?? 1);
-    return chapters.map(([t, title], i) => {
-      const len = chapterDuration(chapters, i, total);
-      const weight = Math.max(len, total * 0.03);
-      return { t, title, len, weight };
-    });
-  }, [chapters, duration]);
-
-  return (
-    <div className="breakdown-bar" role="group" aria-label="Section timeline">
-      {segments.map((seg, i) => {
-        const isCurrent = i === current;
-        const isPast = current >= 0 && i < current;
-        return (
-          <button
-            key={seg.t}
-            type="button"
-            className={`breakdown-seg${isCurrent ? " on" : isPast ? " past" : ""}`}
-            style={{ flexGrow: seg.weight }}
-            onClick={() => jumpToChapter(seg.t)}
-            title={`${clock(seg.t)} · ${seg.title}`}
-            aria-label={`Jump to ${seg.title} at ${clock(seg.t)}`}
-          >
-            {isCurrent && <ActiveSectionFill chapters={chapters} index={i} duration={duration} />}
-          </button>
-        );
-      })}
-    </div>
-  );
-});
-
-const ChaptersBreakdown = memo(function ChaptersBreakdown({
+const Chapters = memo(function Chapters({
   chapters,
   duration,
   refEl,
@@ -701,39 +584,8 @@ const ChaptersBreakdown = memo(function ChaptersBreakdown({
   }, [compact, current]);
 
   return (
-    <section ref={refEl} className={`chapters-section${compact ? " compact" : ""}`} aria-label="Video breakdown">
-      <div className="chapters-head-row">
-        <div className="chapters-head-meta">
-          <h3 className="chapters-head">Sections</h3>
-          <span className="chapters-count">
-            {current >= 0 ? `${current + 1} / ${chapters.length}` : `${chapters.length}`}
-          </span>
-        </div>
-        <div className="chapters-step-btns">
-          <button
-            type="button"
-            className="chapter-step-btn"
-            onClick={() => stepChapter(-1)}
-            aria-label="Previous section"
-            title="Previous section ([)"
-          >
-            <Icon name="left" size={16} />
-          </button>
-          <button
-            type="button"
-            className="chapter-step-btn"
-            disabled={current >= chapters.length - 1}
-            onClick={() => stepChapter(1)}
-            aria-label="Next section"
-            title="Next section (])"
-          >
-            <Icon name="right" size={16} />
-          </button>
-        </div>
-      </div>
-
-      <BreakdownTimeline chapters={chapters} duration={duration} current={current} />
-
+    <section ref={refEl} className={`chapters-section${compact ? " compact" : ""}`} aria-label="Chapters">
+      <h3 className="chapters-head">Chapters</h3>
       <ol className="chapters" ref={listRef}>
         {chapters.map(([t, title], i) => {
           const isCurrent = i === current;

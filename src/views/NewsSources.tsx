@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { intent, navigate } from "../lib/nav";
+import { useRef, useState, type FormEvent } from "react";
 import { openExternalUrl } from "../lib/native";
 import { findNewsSources, parseOpml, refreshNews } from "../lib/newsFeed";
 import { NEWS_STARTER_PACKS } from "../lib/newsStarter";
 import { addNewsSources, removeNewsSource, useStore } from "../lib/store";
 import type { NewsSource, NewsSourceHit } from "../lib/types";
-import { Icon, NewsAvatar, ago, showActions, toast } from "./ui";
+import { BackBar, Icon, NewsAvatar, ago, showActions, toast } from "./ui";
 
 const KIND_LABEL: Record<NewsSource["kind"], string> = {
   bsky: "Bluesky",
@@ -41,22 +40,12 @@ export function NewsSources() {
     }
   };
 
-  useEffect(() => {
-    if (intent.sourceQuery) {
-      setQuery(intent.sourceQuery);
-      search(intent.sourceQuery);
-      intent.sourceQuery = undefined;
-    }
-  }, []);
-
   const sorted = [...sources].sort((a, b) => a.title.localeCompare(b.title));
 
   return (
     <div className="view">
-      <div className="back-bar">
-        <button className="btn-back" onClick={() => navigate("library")}><Icon name="left" size={22} /> Library</button>
-      </div>
-      <header className="large-title" style={{ paddingTop: 4 }}>
+      <BackBar />
+      <header className="large-title">
         <div>
           <h1>News sources</h1>
           <p className="subtitle">{sources.length ? `Following ${sources.length}` : "Bluesky accounts, RSS feeds, and Hacker News"}</p>
@@ -71,7 +60,7 @@ export function NewsSources() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Bluesky @handle, website, RSS URL, or “HN”"
+              placeholder="Website, RSS link, or Bluesky @handle"
               enterKeyHint="search"
               autoCapitalize="off"
               autoCorrect="off"
@@ -79,9 +68,6 @@ export function NewsSources() {
             {busy && <span className="spinner" style={{ width: 18, height: 18, borderWidth: 2, borderColor: "var(--line)", borderTopColor: "var(--text-2)" }} />}
           </label>
         </form>
-        <p className="group-note" style={{ margin: "8px 28px 0", color: "var(--text-2)", fontSize: 13 }}>
-          Paste any blog, Substack, Mastodon @user@server, RSS link, or search Bluesky — zero API keys needed.
-        </p>
 
         {hits && (
           <>
@@ -90,7 +76,7 @@ export function NewsSources() {
               <div className="group">
                 {hits.map((hit) => (
                   <div key={hit.id} className="row with-avatar static">
-                    <NewsAvatar id={hit.id} title={hit.title} src={hit.avatar} size={44} />
+                    <NewsAvatar id={hit.id} title={hit.title} size={44} />
                     <span className="label">
                       {hit.title}
                       <small>{[hit.handle, hit.about].filter(Boolean).join(" · ")}</small>
@@ -122,7 +108,7 @@ export function NewsSources() {
                 const newest = feeds[src.id]?.items[0]?.published;
                 return (
                   <div key={src.id} className="row with-avatar static">
-                    <NewsAvatar id={src.id} title={src.title} src={src.avatar} size={44} />
+                    <NewsAvatar id={src.id} title={src.title} size={44} />
                     <span className="label">
                       {src.title}
                       <small>
@@ -169,18 +155,15 @@ export function NewsSources() {
           </>
         )}
 
-        <div className="section-head"><h2>Starter packs</h2></div>
+        {NEWS_STARTER_PACKS.some((p) => p.sources.some((s) => !have.has(s.id))) && <div className="section-head"><h2>Starter packs</h2></div>}
         <div className="page">
           {NEWS_STARTER_PACKS.map((pack) => {
             const missing = pack.sources.filter((s) => !have.has(s.id));
+            if (!missing.length) return null;
             return (
               <div key={pack.name} className="pack">
                 <span className="name">{pack.name}</span>
-                {missing.length ? (
-                  <button className="btn accent" onClick={() => add(missing)}>Follow {missing.length}</button>
-                ) : (
-                  <span className="value" style={{ color: "var(--text-2)" }}>Following</span>
-                )}
+                <button className="btn accent" onClick={() => add(missing)}>Follow {missing.length}</button>
                 <span className="about">{pack.about}</span>
                 <span className="pack-meta">{pack.sources.map((s) => s.title).join(" · ")}</span>
               </div>
@@ -189,9 +172,7 @@ export function NewsSources() {
         </div>
 
         <div className="section-head"><h2>Import OPML</h2></div>
-        <p className="group-note" style={{ margin: "0 16px 12px", color: "var(--text-2)", fontSize: 14 }}>
-          Export an <b>.opml</b> file from Feedly, NetNewsWire, Inoreader, or Reeder and bring all your RSS feeds here in one tap.
-        </p>
+        <p className="group-note">Bring your RSS feeds from Feedly, NetNewsWire, Inoreader, or Reeder.</p>
         <div className="page">
           <button className="btn" onClick={() => opmlInput.current?.click()}>
             <Icon name="download" size={18} /> Choose OPML file

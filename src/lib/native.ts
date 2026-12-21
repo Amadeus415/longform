@@ -10,11 +10,6 @@ export function isNative(): boolean {
   return Capacitor.isNativePlatform();
 }
 
-export function nativePlatform(): "ios" | "android" | "web" {
-  const p = Capacitor.getPlatform();
-  return p === "ios" || p === "android" ? p : "web";
-}
-
 /** Only permit http(s) URLs for external links so malicious feed content can never open javascript: URIs. */
 export function safeHttpUrl(raw: string | undefined): string | null {
   if (!raw) return null;

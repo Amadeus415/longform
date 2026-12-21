@@ -3,13 +3,16 @@ import { buildDailyBrief } from "./brief";
 import { applyNewsRules } from "./newsFilter";
 import { currentNewsRules, useStore } from "./store";
 
-/** Everything News and Algorithm need from the store, computed once per change. */
-export function useNews() {
+/**
+ * Everything News and Algorithm need from the store, computed once per change.
+ * News passes the read list from when you arrived, so a story you open dims in place instead of vanishing under your thumb.
+ */
+export function useNews(readBefore?: Record<string, number>) {
   const sources = useStore((s) => s.newsSources);
   const feeds = useStore((s) => s.newsFeeds);
-  const read = useStore((s) => s.newsRead);
-  const history = useStore((s) => s.newsHistory);
-  const rules = currentNewsRules({ newsHistory: history } as never);
+  const readNow = useStore((s) => s.newsRead);
+  const read = readBefore ?? readNow;
+  const rules = useStore(currentNewsRules);
 
   const all = useMemo(() => {
     const allowed = new Set(sources.map((s) => s.id));
@@ -34,7 +37,7 @@ export function useNews() {
     [all, rules, readIds, latestFetchedAt],
   );
 
-  const brief = useMemo(() => buildDailyBrief(shown), [shown]);
+  const stories = useMemo(() => buildDailyBrief(shown), [shown]);
 
-  return { all, shown, hidden, brief, read, readIds, rules };
+  return { shown, hidden, stories, readNow, rules };
 }
