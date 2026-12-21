@@ -15,8 +15,8 @@ Your chosen channels plus an optional, AI-vetted daily Discover edition — with
 
 <img src="docs/screenshots/feed.png" width="200" alt="The feed: full-width cards with a frame from the middle of each video, channel avatars, and length chips">&nbsp;
 <img src="docs/screenshots/player.png" width="200" alt="The ambient Now Playing screen in Audio mode, with chapters">&nbsp;
-<img src="docs/screenshots/algorithm.png" width="200" alt="The Algorithm tab: how many videos make your feed, and why the rest are hidden">&nbsp;
-<img src="docs/screenshots/library.png" width="200" alt="Library: listening this week, recently played, settings">
+<img src="docs/screenshots/algorithm.png" width="200" alt="The Algorithm page: how many videos make your feed, and the rules behind it">&nbsp;
+<img src="docs/screenshots/library.png" width="200" alt="Library: recently played, channels, news sources, algorithm, ratings, and listening this week">
 
 </div>
 
@@ -35,7 +35,7 @@ Inspired by Andrej Karpathy's [HackerTube](https://hackertube.org).
   2. **Canonical Gemini educational judge + on-device personalization**: scores videos once on the server across depth, clickbait, ragebait, format, and overall educational value (1–10) using server-verified metadata and prompt-injection defenses. Discover **fails closed** until scored so unvetted brainrot never flashes into your feed.
 - **1–10 ratings that actually personalize (at $0 LLM cost)** — Rate any video 1–10; Bayesian channel affinity, category affinity, and AI-bias calibration adjust scores instantaneously on-device without leaking your taste into other users' shared caches.
 - **Calm Daily Discover Edition** — Optional unfollowed recommendations (Watch-Next graph by default, no login needed) refresh at most once per day (pull-to-refresh updates followed channels only), cap at 1 video per channel with topic spacing, rank by educational quality first, and blend gently (≤ 20% of the feed).
-- **Every decision audited & versioned** — Preview exact before/after diffs before saving, inspect every hidden video or AI score (and play anything anyway), and roll back to any rule version in one tap.
+- **Every decision visible and reversible** — Rule changes apply right away, with a live count of what they show and hide. Tap the count to see every hidden video and why (and play it anyway). Restore any earlier version of your rules in one tap.
 - **Listen or Watch** — Background audio survives a locked screen with Media Session controls; switch to embedded video at any second.
 - **Daily News Brief (zero cost)** — Calm **News** tab from Bluesky, RSS/Atom, and Hacker News with automatic multi-source event clustering.
 - **Built for 1,000s of users (single always-on node)** — Persistent SQLite feed/catalog/judgment caches with stale-while-revalidate serving, incremental `channel_subscribers` indexing, automatic pruning, optional YouTube Data API batch duration lookups (50 videos per 1 quota unit), strict global YouTube concurrency gate + bounded queue + token bucket + 12s InnerTube timeouts + stale-on-error fallback, platform-gated per-user/IP rate limits (`TRUST_PROXY`), atomic global + per-user daily Gemini budgets (`GEMINI_DAILY_BUDGET`, `GEMINI_USER_DAILY_BUDGET`) with safety-block batch isolation, and tombstone-safe optimistic-concurrency sync with indexed `PATCH /api/me/progress`. *(Designed for one persistent Node/SQLite server on Railway or any Docker VPS.)*
@@ -115,7 +115,7 @@ batched channel refresh (≤50/req)        ──►  POST /api/channels/batch
                                                 └ SQLite channel_feeds + ETag RSS + YT token bucket
 channel page, every episode              ──►  GET /api/channel/:id/videos?page=n
 daily Discover edition (1×/day)          ──►  POST /api/discover
-                                                └ Watch-Next graph (or encrypted cookie on self-host)
+                                                └ Watch-Next graph (or your YouTube Home via YOUTUBE_COOKIE)
 deterministic filter + on-device taste   ──►  POST /api/judge (rate-limited, daily budget)
                                                 └ canonical shared cache (server-verified catalog)
                                                 └ isolated per-user cache for custom rubrics
