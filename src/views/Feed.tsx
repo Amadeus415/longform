@@ -4,12 +4,12 @@ import { refreshFeeds, useFeedStatus } from "../lib/feed";
 import { navigate, openChannel } from "../lib/nav";
 import { clock } from "../lib/filter";
 import { getPlayer, play, usePlayer, warm } from "../lib/player";
-import { dayKey, useStore } from "../lib/store";
+import { commitRules, currentRules, dayKey, useStore } from "../lib/store";
 import type { LlmJudgment, Video } from "../lib/types";
 import { toVideo, useFeed } from "../lib/useFeed";
 import { openVideoActions } from "./actions";
 import { useHideOnScroll, usePullToRefresh } from "./hooks";
-import { Avatar, Frame, Icon, ago, span } from "./ui";
+import { Avatar, Frame, Icon, ago, span, toast } from "./ui";
 
 const Search = lazy(() => import("./Search").then((m) => ({ default: m.Search })));
 
@@ -219,18 +219,29 @@ export function Feed() {
 function DiscoverEmpty({ waiting, hasEdition }: { waiting: number; hasEdition: boolean }) {
   const status = useDiscoverStatus();
   const settings = <button className="btn" onClick={() => navigate("algorithm")}>Open Algorithm</button>;
+  const skipJudge = () => {
+    const before = currentRules();
+    commitRules({ ...before, llm: { ...before.llm, enabled: false } });
+    toast("AI judge turned off", { label: "Undo", run: () => commitRules(before) });
+  };
   const [title, text, action] =
-    waiting > 0 && (status.judgeAvailable === false || (status.judgeError && !status.judging))
-      ? ["Discover is waiting for the AI judge", status.judgeError ?? "This server has no GEMINI_API_KEY. Add one, or turn off the AI judge.", settings]
-      : waiting > 0
-        ? ["Choosing today’s picks", `Checking ${waiting} videos so only the good ones reach you.`, null]
-        : hasEdition
-          ? ["You’re done with today’s Discover", "New picks arrive tomorrow.", null]
-          : [
-              "No recommendations yet",
-              status.error ?? "Discover finds videos like the ones you follow, play, and rate highly.",
-              <button className="btn accent" onClick={() => refreshDiscover(false)}>Find videos</button>,
-            ];
+    waiting > 0 && status.judgeAvailable === false
+      ? [
+          "Discover works best with an AI judge",
+          "This server has no GEMINI_API_KEY to score videos with. You can still get picks, checked only by your rules and the clickbait guard.",
+          <button className="btn accent" onClick={skipJudge}>Show picks without AI</button>,
+        ]
+      : waiting > 0 && status.judgeError && !status.judging
+        ? ["Discover is waiting for the AI judge", status.judgeError, settings]
+        : waiting > 0
+          ? ["Choosing today’s picks", `Checking ${waiting} videos so only the good ones reach you.`, null]
+          : hasEdition
+            ? ["You’re done with today’s Discover", "New picks arrive tomorrow.", null]
+            : [
+                "No recommendations yet",
+                status.error ?? "Discover finds videos like the ones you follow, play, and rate highly.",
+                <button className="btn accent" onClick={() => refreshDiscover(false)}>Find videos</button>,
+              ];
   return (
     <div className="empty">
       <h3>{title}</h3>
