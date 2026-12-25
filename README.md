@@ -9,7 +9,7 @@
 No Shorts. No clickbait thumbnails. No infinite scroll. No ragebait slot machine.<br>
 Your chosen channels plus an optional, AI-vetted daily Discover edition — with every rule transparent and under your control.
 
-[Features](#features) · [The algorithm](#the-algorithm) · [Scaling & self-hosting](#put-it-on-your-phone-always-on--native-mobile-app) · [How it works](#how-it-works)
+[Quick start](#quick-start) · [Features](#features) · [The algorithm](#the-algorithm) · [Scaling & self-hosting](#put-it-on-your-phone-always-on--native-mobile-app) · [How it works](#how-it-works)
 
 <br>
 
@@ -25,6 +25,26 @@ Your chosen channels plus an optional, AI-vetted daily Discover edition — with
 Longform is an open-source, anti-addictive YouTube client you can self-host for yourself or run for thousands of users. It combines **deterministic, versioned feed rules**, a **server-cached canonical Gemini educational judge**, and **instant on-device taste personalization** from your 1–10 ratings — with zero engagement traps.
 
 Inspired by Andrej Karpathy's [HackerTube](https://hackertube.org).
+
+## Quick start
+
+You need [Node 24+](https://nodejs.org), and [yt-dlp](https://github.com/yt-dlp/yt-dlp) for Audio mode. No API keys, no account, no `.env`.
+
+```sh
+git clone https://github.com/Amadeus415/longform.git
+cd longform
+npm install
+npm start          # → http://localhost:8787
+```
+
+Or with Docker, which includes everything:
+
+```sh
+docker build -t longform .
+docker run -p 8787:8787 -v longform-data:/data longform
+```
+
+Sign-in is off until you set it up, so add `APP_PASSWORD` or Google sign-in **before you put it online**. See [Deploying](docs/DEPLOY.md).
 
 ## Features
 
@@ -69,15 +89,9 @@ Whole-word, accent-insensitive matching: `clip` hides "Best clip" but not "eclip
 
 Longform runs both in the browser (PWA) and as a native **iOS / Android app** via Capacitor.
 
-- **Zero-key self-host (works immediately):** Followed channels, deterministic filtering, clickbait guard, News brief, and Listen/Watch playback require **zero API keys**.
+- **Zero-key self-host (works immediately):** Followed channels, deterministic filtering, clickbait guard, News brief, Discover without AI scores (one tap to allow), and Listen/Watch playback require **zero API keys**.
 - **Full AI-vetted Discover:** Set `GEMINI_API_KEY` (defaults to `gemini-3.5-flash-lite` with `GEMINI_DAILY_BUDGET=10000` videos/day — roughly ~$0.25/day for ~1,000 users thanks to shared canonical caching; see [`.env.example`](.env.example) for sizing guidance and [`docs/EVAL_BASELINE.md`](docs/EVAL_BASELINE.md) for measured real-YouTube accuracy).
 - **Scale to 100s–1,000s of users:** Add `YOUTUBE_API_KEY` (batches 50 video durations per 1 quota unit), `SESSION_SECRET`, Google OAuth (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`), and `ALLOW_PUBLIC_SIGNUP=true`. See [`.env.example`](.env.example) and [`docs/DEPLOY.md`](docs/DEPLOY.md).
-- **Local Mac dev / home Wi-Fi:**
-  ```sh
-  brew install node yt-dlp
-  npm install
-  npm start            # → Longform server on http://localhost:8787
-  ```
 - **Native iOS / Android app:**
   ```sh
   VITE_API_URL="https://your-longform-server.up.railway.app" npm run build:mobile
@@ -86,7 +100,7 @@ Longform runs both in the browser (PWA) and as a native **iOS / Android app** vi
   ```
 
 <details>
-<summary><b>Development, Tests & Docker</b></summary>
+<summary><b>Development & Tests</b></summary>
 
 <br>
 
@@ -95,11 +109,6 @@ npm run dev        # app on :5173 with hot reload, API on :8787
 npm test           # deterministic filter, real-YouTube benchmark (276 videos), judge, sync & security tests
 npm run typecheck  # TypeScript strict check
 npm start          # production build on :8787 (PORT to change)
-```
-
-```sh
-docker build -t longform .
-docker run -p 8787:8787 -v longform-data:/data longform
 ```
 
 </details>
@@ -124,7 +133,7 @@ deterministic filter + on-device taste   ──►  POST /api/judge (rate-limite
 
 ## Contributing
 
-Pull requests are welcome — especially **starter packs** ([`starter.ts`](src/lib/starter.ts)), **filter & personalization improvements** ([`filter.ts`](src/lib/filter.ts), [`personalize.ts`](src/lib/personalize.ts)), and expanding the **real-YouTube benchmark dataset** ([`test/fixtures/real-youtube-benchmark.json`](test/fixtures/real-youtube-benchmark.json)).
+Pull requests are welcome — especially **starter packs** ([`starter.ts`](src/lib/starter.ts)), **filter & personalization improvements** ([`filter.ts`](src/lib/filter.ts), [`personalize.ts`](src/lib/personalize.ts)), and expanding the **real-YouTube benchmark dataset** ([`test/fixtures/real-youtube-benchmark.json`](test/fixtures/real-youtube-benchmark.json)). Start with [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? See [SECURITY.md](SECURITY.md).
 
 <br>
 
