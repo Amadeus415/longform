@@ -95,7 +95,7 @@ function defaultDbPath(): string {
   const configured = process.env.DATABASE_PATH?.trim();
   if (configured) return configured;
   if (process.env.NODE_ENV === "test" || process.env.VITEST) return ":memory:";
-  return process.env.NODE_ENV === "production" ? "/data/longform.db" : "./data/longform.db";
+  return "./data/longform.db"; // The Docker image sets DATABASE_PATH to its /data volume.
 }
 
 function initSchema(database: DatabaseSync): void {

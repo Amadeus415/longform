@@ -4,6 +4,7 @@ import {
   checkLoginRateLimit,
   createMediaToken,
   createSessionToken,
+  incompleteAuthError,
   isAllowedEmail,
   parseCookie,
   readMediaToken,
@@ -55,6 +56,20 @@ describe("auth & session tokens", () => {
     expect(verifySessionToken(token, 1_000_010)).toBe(true);
     expect(verifySessionToken(`${token}x`, 1_000_010)).toBe(false);
     expect(verifySessionToken(token, 1_000_000 + 91 * 86_400)).toBe(false);
+  });
+
+  it("reports a half-configured Google sign-in instead of leaving the server open", () => {
+    for (const k of ENV_KEYS) if (k !== "DATABASE_PATH") delete process.env[k];
+    expect(incompleteAuthError()).toBeNull();
+    process.env.GOOGLE_CLIENT_ID = "client-123.apps.googleusercontent.com";
+    process.env.GOOGLE_CLIENT_SECRET = "secret";
+    expect(incompleteAuthError()).toContain("ALLOWED_EMAILS");
+    process.env.ALLOWED_EMAILS = "alice@example.com";
+    expect(incompleteAuthError()).toBeNull();
+    delete process.env.GOOGLE_CLIENT_SECRET;
+    expect(incompleteAuthError()).toContain("GOOGLE_CLIENT_SECRET");
+    process.env.APP_PASSWORD = "correct-horse-battery";
+    expect(incompleteAuthError()).toBeNull();
   });
 
   it("rate-limits repeated failed logins", () => {

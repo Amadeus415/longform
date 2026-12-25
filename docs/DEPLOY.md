@@ -11,7 +11,7 @@ Your laptop can be completely off — you open Longform on your phone (browser, 
 1. Open [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials).
 2. Click **Create Credentials → OAuth client ID → Web application**.
 3. Under **Authorized redirect URIs**, add your deployed callback URL:
-   - Railway example: `https://longform-production.up.railway.app/api/auth/google/callback`
+   - Railway example: `https://<your-app>.up.railway.app/api/auth/google/callback`
 4. Copy the **Client ID** and **Client Secret**.
 
 > **Opening Longform to other people later:** Start with `ALLOWED_EMAILS=you@gmail.com` and `ALLOW_PUBLIC_SIGNUP=false`. Whenever you want anyone to be able to sign in and connect their own channels & news sources, flip one env var: `ALLOW_PUBLIC_SIGNUP=true`. Every Google account automatically gets its own isolated profile and synced state.
@@ -22,7 +22,7 @@ Your laptop can be completely off — you open Longform on your phone (browser, 
 
 1. Push this repo to GitHub and create a **New Project → Deploy from GitHub Repo** in [Railway](https://railway.app) (or deploy via `npx @railway/cli up`).
 2. Railway builds the `Dockerfile` (Node 24, built-in SQLite, and `yt-dlp`).
-3. In **Settings → Networking**, generate a public domain (e.g. `https://longform-production.up.railway.app`).
+3. In **Settings → Networking**, generate a public domain (e.g. `https://<your-app>.up.railway.app`).
 4. In **Volumes**, add a persistent volume mounted at `/data`.
 5. In **Variables**, add:
    - `PUBLIC_URL` = `https://<your-railway-domain>`

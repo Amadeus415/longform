@@ -77,6 +77,22 @@ export function isAuthEnabled(): boolean {
   return isGoogleAuthEnabled() || isPasswordAuthEnabled();
 }
 
+/**
+ * Says what is missing when Google sign-in is only half set up and nothing else protects the server.
+ * Without this, a forgotten variable would quietly leave the server open to everyone.
+ */
+export function incompleteAuthError(): string | null {
+  const id = process.env.GOOGLE_CLIENT_ID?.trim();
+  const secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (isAuthEnabled() || (!id && !secret)) return null;
+  const missing = [
+    !id && "GOOGLE_CLIENT_ID",
+    !secret && "GOOGLE_CLIENT_SECRET",
+    !allowedEmails().size && !isPublicSignupEnabled() && "ALLOWED_EMAILS (or ALLOW_PUBLIC_SIGNUP=true)",
+  ].filter(Boolean);
+  return `Google sign-in is only half set up. Set ${missing.join(" and ")}, or remove the GOOGLE_* variables to run without sign-in.`;
+}
+
 function sha256(value: string): Buffer {
   return createHash("sha256").update(value, "utf8").digest();
 }
