@@ -296,7 +296,7 @@ const Card = memo(function Card({
           </button>
           <div className="sub">
             {now && <span className="playing">Playing · </span>}
-            <ChannelLink video={video} className="channel-link">{video.channel}</ChannelLink> · {ago(video.published)}
+            <ChannelLink video={video} className="channel-link">{video.channel}</ChannelLink>{video.published && ` · ${ago(video.published)}`}
             {!frames && video.seconds ? ` · ${span(video.seconds)}` : ""}
             {left && <> · <span className="left">{left}</span></>}
           </div>
