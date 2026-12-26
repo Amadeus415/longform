@@ -196,3 +196,6 @@ export type NewsSourceHit = {
   siteUrl?: string;
   avatar?: string;
 };
+
+/** A channel copied from someone's YouTube subscriptions, before they choose whether to keep it. */
+export type ImportedChannel = { id: string; title: string; thumbnail?: string };

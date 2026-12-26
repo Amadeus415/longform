@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { consumeNativeAuthCode, createNativeAuthCode, getUserById, isDbReady, upsertUser, type UserRole } from "./db.ts";
+import { YOUTUBE_SCOPE, fetchSubscriptions, holdSubscriptions, type ImportOwner } from "./subscriptions.ts";
 
 const COOKIE_NAME = "longform_session";
 const OAUTH_COOKIE = "longform_oauth";
@@ -71,6 +72,11 @@ export function isGoogleAuthEnabled(): boolean {
       process.env.GOOGLE_CLIENT_SECRET?.trim() &&
       (allowedEmails().size > 0 || isPublicSignupEnabled()),
   );
+}
+
+/** Importing YouTube subscriptions uses the same Google client as sign-in, and also works next to a passcode. */
+export function isYoutubeConnectEnabled(): boolean {
+  return isAuthEnabled() && Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim());
 }
 
 export function isAuthEnabled(): boolean {
@@ -313,7 +319,15 @@ export function clearSessionCookie(c: Context): void {
 
 // ---------- Google OAuth 2.0 + PKCE (Web + Native Mobile) ----------
 
-type OAuthState = { state: string; verifier: string; client: "web" | "native"; nativeChallenge?: string; exp: number };
+type OAuthState = {
+  state: string;
+  verifier: string;
+  client: "web" | "native";
+  nativeChallenge?: string;
+  /** Set when this trip to Google is to copy YouTube subscriptions, not to sign in. */
+  youtubeFor?: ImportOwner;
+  exp: number;
+};
 
 function oauthCallbackUrl(c: Context): string {
   const explicit = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
@@ -329,21 +343,52 @@ function authErrorRedirect(c: Context, code: string, client: "web" | "native"): 
   return c.redirect(target, 302);
 }
 
+function nativeChallengeFrom(c: Context): string | undefined {
+  const raw = c.req.query("code_challenge")?.trim();
+  return raw && /^[A-Za-z0-9_-]{32,128}$/.test(raw) ? raw : undefined;
+}
+
 export function startGoogleAuth(c: Context): Response {
   const client: "web" | "native" = c.req.query("client") === "native" ? "native" : "web";
   if (!isGoogleAuthEnabled()) return authErrorRedirect(c, "unavailable", client);
-  const rawChallenge = c.req.query("code_challenge")?.trim();
-  const nativeChallenge =
-    client === "native" && rawChallenge && /^[A-Za-z0-9_-]{32,128}$/.test(rawChallenge) ? rawChallenge : undefined;
+  const nativeChallenge = client === "native" ? nativeChallengeFrom(c) : undefined;
+  return redirectToGoogle(
+    c,
+    { client, ...(nativeChallenge ? { nativeChallenge } : {}) },
+    { scope: "openid email profile", prompt: "select_account" },
+  );
+}
+
+function youtubeRedirect(c: Context, client: "web" | "native", param: "youtube" | "youtubeError", value: string): Response {
+  return c.redirect(`${client === "native" ? NATIVE_CALLBACK_SCHEME : "/"}?${param}=${encodeURIComponent(value)}`, 302);
+}
+
+/**
+ * Ask Google for read-only YouTube access. Kept apart from sign-in so people are asked only when they choose to
+ * connect, and so saying no never costs them their account.
+ */
+export function startYoutubeConnect(c: Context): Response {
+  const client: "web" | "native" = c.req.query("client") === "native" ? "native" : "web";
+  if (!isYoutubeConnectEnabled()) return youtubeRedirect(c, client, "youtubeError", "unavailable");
+  // The system browser a native app opens has no session, so there the app proves itself later with its PKCE verifier.
+  const session = getSession(c);
+  const challenge = nativeChallengeFrom(c);
+  const youtubeFor: ImportOwner | null = client === "native" ? (challenge ? { challenge } : null) : session ? { uid: session.uid } : null;
+  if (!youtubeFor) return youtubeRedirect(c, client, "youtubeError", "expired");
+  // Skip the account chooser for the account they signed in with, unless they asked to use another one.
+  const email = c.req.query("account") === "choose" ? undefined : session?.email;
+  return redirectToGoogle(c, { client, youtubeFor }, { scope: YOUTUBE_SCOPE, ...(email ? { login_hint: email } : { prompt: "select_account" }) });
+}
+
+function redirectToGoogle(c: Context, saved: Omit<OAuthState, "state" | "verifier" | "exp">, query: Record<string, string>): Response {
   const state = randomBytes(24).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const oauthToken = signPayload(
     {
+      ...saved,
       state,
       verifier,
-      client,
-      ...(nativeChallenge ? { nativeChallenge } : {}),
       exp: Math.floor(Date.now() / 1000) + OAUTH_TTL_SEC,
     } satisfies OAuthState,
     "oauth",
@@ -356,11 +401,10 @@ export function startGoogleAuth(c: Context): Response {
     client_id: process.env.GOOGLE_CLIENT_ID!.trim(),
     redirect_uri: oauthCallbackUrl(c),
     response_type: "code",
-    scope: "openid email profile",
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
-    prompt: "select_account",
+    ...query,
   });
   return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, 302);
 }
@@ -370,21 +414,26 @@ export async function finishGoogleAuth(c: Context): Promise<Response> {
   const saved = verifyPayload<OAuthState>(parseCookie(c.req.header("cookie"), OAUTH_COOKIE), "oauth");
   const client: "web" | "native" = saved?.client === "native" ? "native" : "web";
   c.header("Set-Cookie", cookieString(c, OAUTH_COOKIE, "", 0), { append: true });
+  const youtubeFor = saved?.youtubeFor;
+  const fail = (code: string) =>
+    youtubeFor ? youtubeRedirect(c, client, "youtubeError", code) : authErrorRedirect(c, code, client);
 
-  if (!isGoogleAuthEnabled()) return authErrorRedirect(c, "unavailable", client);
+  if (!(youtubeFor ? isYoutubeConnectEnabled() : isGoogleAuthEnabled())) return fail("unavailable");
   const errorParam = c.req.query("error");
-  if (errorParam) return authErrorRedirect(c, "cancelled", client);
+  if (errorParam) return fail("cancelled");
 
   const code = c.req.query("code") ?? "";
   const state = c.req.query("state") ?? "";
   const nowSec = Math.floor(Date.now() / 1000);
-  if (!code || !state || !saved || saved.exp <= nowSec) return authErrorRedirect(c, "expired", client);
+  if (!code || !state || !saved || saved.exp <= nowSec) return fail("expired");
 
   const stateA = Buffer.from(state, "utf8");
   const stateB = Buffer.from(saved.state, "utf8");
   if (stateA.length !== stateB.length || !timingSafeEqual(stateA, stateB)) {
-    return authErrorRedirect(c, "expired", client);
+    return fail("expired");
   }
+  // Signed out, or in as someone else, since leaving for Google: don't mix up two people's subscriptions.
+  if (youtubeFor && "uid" in youtubeFor && getSession(c)?.uid !== youtubeFor.uid) return fail("expired");
 
   try {
     const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
@@ -402,10 +451,17 @@ export async function finishGoogleAuth(c: Context): Promise<Response> {
     });
     if (!tokenRes.ok) {
       console.error(`[auth] Google token exchange failed: ${tokenRes.status}`);
-      return authErrorRedirect(c, "failed", client);
+      return fail("failed");
     }
-    const tokenData = (await tokenRes.json()) as { access_token?: string };
-    if (!tokenData.access_token) return authErrorRedirect(c, "failed", client);
+    const tokenData = (await tokenRes.json()) as { access_token?: string; scope?: string };
+    if (!tokenData.access_token) return fail("failed");
+
+    if (youtubeFor) {
+      // Google lets people continue with the YouTube box unticked.
+      if (!tokenData.scope?.split(" ").includes(YOUTUBE_SCOPE)) return fail("cancelled");
+      const channels = await fetchSubscriptions(tokenData.access_token);
+      return youtubeRedirect(c, client, "youtube", holdSubscriptions(youtubeFor, channels));
+    }
 
     const userRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
@@ -457,8 +513,13 @@ export async function finishGoogleAuth(c: Context): Promise<Response> {
     });
     return c.redirect("/", 302);
   } catch (error) {
-    console.error(`[auth] Google callback error: ${(error as Error).message}`);
-    return authErrorRedirect(c, "failed", client);
+    const message = (error as Error).message;
+    console.error(`[auth] Google callback error: ${message}`);
+    if (message.includes("accessNotConfigured")) {
+      console.error("[auth] Turn on \"YouTube Data API v3\" for this Google Cloud project. See docs/DEPLOY.md.");
+      return fail("unavailable");
+    }
+    return fail("failed");
   }
 }
 
@@ -583,6 +644,7 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/google",
   "/api/auth/google/callback",
   "/api/auth/native/exchange",
+  "/api/auth/youtube", // checks who is asking itself: a native app's system browser has no session
 ]);
 
 const NATIVE_ORIGINS = new Set([
