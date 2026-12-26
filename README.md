@@ -48,6 +48,7 @@ Sign-in is off until you set it up, so add `APP_PASSWORD` or Google sign-in **be
 
 ## Features
 
+- **Bring your YouTube subscriptions** — Connect once with read-only access, choose which channels to keep, and your feed starts filling in seconds. Longform never stores Google's token. *(Needs a [Google client](docs/DEPLOY.md); without one, import a Google Takeout file.)*
 - **Long-form & concise explainers, zero Shorts** — Pulls each channel's `UULF` long-form playlist (never Shorts or livestreams). The default 3-minute floor drops micro-clips while keeping dense 4–19 min educational explainers.
 - **A genuinely finite feed** — Mid-video frames instead of clickbait thumbnails, a 30-day default freshness window, a per-channel cap (default 2 per channel), an optional daily listening budget, and a clear end: *You're all caught up.*
 - **Two-stage transparent algorithm** —

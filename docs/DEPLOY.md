@@ -14,6 +14,18 @@ Your laptop can be completely off — you open Longform on your phone (browser, 
    - Railway example: `https://<your-app>.up.railway.app/api/auth/google/callback`
 4. Copy the **Client ID** and **Client Secret**.
 
+### Let people bring their YouTube subscriptions
+
+The same client powers the **Connect YouTube** button on the first screen. In the same Google Cloud project:
+
+1. Turn on [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
+2. Under **Google Auth Platform → Data Access**, add the scope `https://www.googleapis.com/auth/youtube.readonly`.
+3. While the app is in **Testing**, add everyone who will try it under **Audience → Test users**. Nobody else can connect.
+
+No extra redirect URI is needed. Longform reads the subscription list once, then drops Google's token without storing it. Each import costs 1 quota unit per 50 channels, out of the 10,000 a project gets each day by default.
+
+> **Before you open sign-up to the public:** Google treats this scope as sensitive. Until Google [verifies your app](https://support.google.com/cloud/answer/13463073), people see an "unverified app" warning and at most 100 of them can connect. Verification needs a domain you own and a public privacy policy. Signing in without connecting YouTube isn't affected.
+
 > **Opening Longform to other people later:** Start with `ALLOWED_EMAILS=you@gmail.com` and `ALLOW_PUBLIC_SIGNUP=false`. Whenever you want anyone to be able to sign in and connect their own channels & news sources, flip one env var: `ALLOW_PUBLIC_SIGNUP=true`. Every Google account automatically gets its own isolated profile and synced state.
 
 ---
