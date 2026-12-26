@@ -472,8 +472,8 @@ async function pushStateNow(): Promise<void> {
   }
 }
 
-export function flushPendingSync(): void {
+export async function flushPendingSync(): Promise<void> {
   if (!active) return;
-  if (pendingFullPush) pushStateNow().catch(() => {});
-  else if (pendingProgressPush) pushProgressPatch().catch(() => {});
+  if (pendingFullPush) await pushStateNow().catch(() => {});
+  else if (pendingProgressPush) await pushProgressPatch().catch(() => {});
 }

@@ -296,6 +296,23 @@ export function applySyncedState(next: SyncedState): void {
   );
 }
 
+/**
+ * Note whose library this browser holds. When someone else signs in, theirs starts empty instead of inheriting it.
+ * True when the library was cleared, so the page needs a reload to drop everything already on screen.
+ */
+export function claimLibrary(userId: string): boolean {
+  try {
+    const owner = localStorage.getItem(PREFIX + "account");
+    localStorage.setItem(PREFIX + "account", userId);
+    if (!owner || owner === userId) return false;
+  } catch {
+    return false;
+  }
+  setState(DEFAULTS, { fromSync: true });
+  save();
+  return true;
+}
+
 if (typeof window !== "undefined") window.addEventListener("pagehide", () => dirty.size && save());
 
 /** Subscribe to the store. Pass a selector to re-render only when that slice changes. */

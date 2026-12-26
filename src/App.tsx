@@ -23,7 +23,7 @@ import {
 } from "./lib/native";
 import { refreshNews } from "./lib/newsFeed";
 import { restore } from "./lib/player";
-import { getState, useStore } from "./lib/store";
+import { claimLibrary, getState, useStore } from "./lib/store";
 import { flushPendingSync, pullAndSync, startCloudSync, stopCloudSync, useSyncStatus } from "./lib/sync";
 import { Feed } from "./views/Feed";
 import { Lock } from "./views/Lock";
@@ -105,6 +105,7 @@ export function App() {
       if (typeof data.mediaToken === "string") {
         await setAuthTokens({ mediaToken: data.mediaToken });
       }
+      if (typeof data.user?.id === "string" && claimLibrary(data.user.id)) return location.reload();
       setAuth({
         checking: false,
         needsServer: false,
@@ -328,6 +329,7 @@ export function App() {
   }
 
   const signOut = async () => {
+    await flushPendingSync(); // the last few seconds of changes, while we can still save them
     stopCloudSync();
     await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     await clearAuthTokens();
