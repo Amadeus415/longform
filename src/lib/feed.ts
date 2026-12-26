@@ -6,6 +6,8 @@ import type { ChannelFeed, ChannelHit, ChannelPage } from "./types";
 const STALE_AFTER = 15 * 60_000;
 const FOREGROUND_COOLDOWN = 5 * 60_000;
 const BATCH_CHUNK = 50;
+const NEW_CHUNK = 20; // channels nobody has loaded yet take about half a second each, so show them in smaller steps
+const FIRST_CHUNK = 8; // a first screen of videos, quickly
 const MAX_LOCAL_JUDGMENTS = 2_000;
 
 function trimJudgments(map: Record<string, import("./types").LlmJudgment>): Record<string, import("./types").LlmJudgment> {
@@ -44,7 +46,9 @@ export function refreshFeeds(force = false): Promise<void> {
     return Promise.resolve();
   }
 
-  const due = channels.filter((c) => force || !feeds[c.id] || now - feeds[c.id].fetchedAt > STALE_AFTER);
+  const unloaded = channels.filter((c) => !feeds[c.id]);
+  const known = channels.filter((c) => feeds[c.id] && (force || now - feeds[c.id].fetchedAt > STALE_AFTER));
+  const due = [...unloaded, ...known];
   if (!due.length) {
     lastCheckedAt = now;
     return Promise.resolve();
@@ -56,7 +60,12 @@ export function refreshFeeds(force = false): Promise<void> {
   const failed: string[] = [];
 
   const chunks: typeof due[] = [];
-  for (let i = 0; i < due.length; i += BATCH_CHUNK) chunks.push(due.slice(i, i + BATCH_CHUNK));
+  for (let i = 0; i < unloaded.length; ) {
+    const size = i ? NEW_CHUNK : FIRST_CHUNK;
+    chunks.push(unloaded.slice(i, i + size));
+    i += size;
+  }
+  for (let i = 0; i < known.length; i += BATCH_CHUNK) chunks.push(known.slice(i, i + BATCH_CHUNK));
 
   running = (async () => {
     for (const chunk of chunks) {
@@ -115,6 +124,9 @@ export function refreshFeeds(force = false): Promise<void> {
     }
     setStatus({ pending: 0, failed });
     running = null;
+    // Channels followed while this ran weren't in it, so they still need loading.
+    const s = getState();
+    if (s.channels.some((c) => !s.feeds[c.id] && !titleById.has(c.id))) await refreshFeeds();
   })();
 
   return running;

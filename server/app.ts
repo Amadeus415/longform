@@ -492,7 +492,7 @@ app.get("/api/channel/:id/videos", async (c) => {
 /** Batched channel refresh so clients fetch up to 50 channels + any already-cached AI judgments in one round-trip. */
 app.post("/api/channels/batch", async (c) => {
   c.header("Cache-Control", "no-store");
-  const limited = enforceRateLimit(c, "channels-batch", 15, 15 * 60_000);
+  const limited = enforceRateLimit(c, "channels-batch", 45, 15 * 60_000);
   if (limited) return limited;
 
   const parsed = await readJsonWithCap<{ ids?: unknown[] }>(c, 32 * 1024);

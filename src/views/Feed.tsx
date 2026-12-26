@@ -89,6 +89,8 @@ export function Feed() {
     return () => clearTimeout(timer);
   }, [likely, mode]);
 
+  // Channels we have never loaded, as after bringing over a long list of subscriptions.
+  const unloaded = status.pending > 0 ? channels.filter((c) => !feeds[c.id]).length : 0;
   const loading =
     filter === "discover" ? discoverStatus.loading && !shownDiscover.length : status.pending > 0 && !shown.length && !hidden.length;
 
@@ -130,6 +132,12 @@ export function Feed() {
               {label}
             </button>
           ))}
+        </div>
+      )}
+
+      {unloaded > 0 && filter !== "discover" && (
+        <div className="notice" role="status">
+          <span>Loading your channels… {channels.length - unloaded} of {channels.length}</span>
         </div>
       )}
 
@@ -182,7 +190,7 @@ export function Feed() {
         <DiscoverEmpty waiting={pending.length} hasEdition={Boolean(discover?.videos.length)} />
       ) : null}
 
-      {!loading && (filter !== "discover" || list.length > 0) && (
+      {!loading && (filter === "discover" ? list.length > 0 : !unloaded) && (
         <footer className="caught-up">
           <span className="check"><Icon name="check" strong /></span>
           <h3>{filter === "discover" ? "That’s today’s Discover" : "You’re all caught up"}</h3>
@@ -202,7 +210,7 @@ export function Feed() {
                 ? "Choosing today’s Discover picks…"
                 : <UpdatedAt feeds={feeds} onRefresh={refresh} />}
           </p>
-          {status.failed.length > 0 && <p>Couldn’t reach {status.failed.join(", ")}.</p>}
+          {status.failed.length > 0 && <p>Couldn’t reach {status.failed.slice(0, 3).join(", ")}{status.failed.length > 3 && ` and ${status.failed.length - 3} more`}.</p>}
         </footer>
       )}
 
