@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
 import { STARTER_PACKS } from "../src/lib/starter.ts";
 import { app } from "./app.ts";
+import { incompleteAuthError, isAuthEnabled } from "./auth.ts";
 import { startBackgroundCrawler, stopBackgroundCrawler } from "./crawler.ts";
 import { closeDb } from "./db.ts";
 import { getJudgeStatus } from "./judge.ts";
@@ -110,6 +111,12 @@ if (process.env.NODE_ENV === "production") {
   });
 }
 
+const authError = incompleteAuthError();
+if (authError) {
+  console.error(`[auth] ${authError}`);
+  process.exit(1);
+}
+
 const port = Number(process.env.PORT || 8787);
 const server = serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
   const judge = getJudgeStatus();
@@ -119,6 +126,9 @@ const server = serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, () => {
       ? `[judge] Gemini active (model=${judge.model}, dailyBudget=${judge.dailyBudget} videos/day)`
       : `[judge] Gemini inactive (set GEMINI_API_KEY to enable AI educational scoring; model=${judge.model})`,
   );
+  if (!isAuthEnabled()) {
+    console.log("[auth] No sign-in: anyone who can reach this port can use it. Set APP_PASSWORD or Google sign-in before putting it online.");
+  }
   startBackgroundCrawler();
   warmAvatars(STARTER_PACKS.flatMap((p) => p.channels.map((c) => c.id)));
 });

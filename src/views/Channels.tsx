@@ -4,11 +4,12 @@ import { intent, openChannel } from "../lib/nav";
 import { openExternalUrl } from "../lib/native";
 import { STARTER_PACKS } from "../lib/starter";
 import { addChannels, unblockChannel, useStore } from "../lib/store";
+import { connectYoutube } from "../lib/youtubeImport";
 import type { ChannelHit } from "../lib/types";
 import { unfollow } from "./actions";
 import { Avatar, BackBar, Icon, ago, showActions, toast } from "./ui";
 
-export function Channels() {
+export function Channels({ youtubeConnect }: { youtubeConnect: boolean }) {
   const channels = useStore((s) => s.channels);
   const hiddenChannels = useStore((s) => s.blockedChannels);
   const feeds = useStore((s) => s.feeds);
@@ -16,6 +17,7 @@ export function Channels() {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<ChannelHit[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [byFile, setByFile] = useState(false);
   const takeout = useRef<HTMLInputElement>(null);
 
   const add = (list: { id: string; title: string }[]) => {
@@ -151,14 +153,24 @@ export function Channels() {
         </div>
 
         <div className="section-head"><h2>Import from YouTube</h2></div>
-        <ol className="steps">
-          <li>Open <a href="https://takeout.google.com/" target="_blank" rel="noreferrer">Google Takeout</a>, choose <b>Deselect all</b>, then select <b>YouTube and YouTube Music</b>.</li>
-          <li>Under <b>All YouTube data included</b>, keep only <b>subscriptions</b>, then export.</li>
-          <li>Choose <b>subscriptions.csv</b> from the download.</li>
-        </ol>
-        <div className="page" style={{ marginTop: 12 }}>
-          <button className="btn" onClick={() => takeout.current?.click()}><Icon name="download" size={18} /> Choose subscriptions.csv</button>
-        </div>
+        {youtubeConnect && (
+          <div className="page">
+            <button className="btn accent" onClick={() => connectYoutube()}>Connect YouTube</button>
+            <p className="fine-print">Add channels you’ve subscribed to on YouTube. <button className="link" onClick={() => setByFile(true)}>Use a file instead</button></p>
+          </div>
+        )}
+        {(byFile || !youtubeConnect) && (
+          <>
+            <ol className="steps">
+              <li>Open <a href="https://takeout.google.com/" target="_blank" rel="noreferrer">Google Takeout</a>, choose <b>Deselect all</b>, then select <b>YouTube and YouTube Music</b>.</li>
+              <li>Under <b>All YouTube data included</b>, keep only <b>subscriptions</b>, then export.</li>
+              <li>Choose <b>subscriptions.csv</b> from the download.</li>
+            </ol>
+            <div className="page" style={{ marginTop: 12 }}>
+              <button className="btn" onClick={() => takeout.current?.click()}><Icon name="download" size={18} /> Choose subscriptions.csv</button>
+            </div>
+          </>
+        )}
         <input
           ref={takeout}
           type="file"

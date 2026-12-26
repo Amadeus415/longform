@@ -17,6 +17,7 @@ import {
   isGoogleAuthEnabled,
   isPasswordAuthEnabled,
   isPublicSignupEnabled,
+  isYoutubeConnectEnabled,
   loginRateKey,
   recordFailedLogin,
   requireAuth,
@@ -25,6 +26,7 @@ import {
   securityHeaders,
   setSessionCookie,
   startGoogleAuth,
+  startYoutubeConnect,
   verifyPassword,
 } from "./auth.ts";
 import { MAX_CHANNEL_PAGE, getChannelPage } from "./channel.ts";
@@ -46,6 +48,7 @@ import { getDiscoverFeed } from "./discover.ts";
 import { geminiModel, getJudgeStatus, judgeVideos, type JudgeCandidate } from "./judge.ts";
 import { findNewsSources, getNewsAvatarImage, getNewsItemImage, getNewsSourceFeed, parseSourceId } from "./news.ts";
 import { checkRateLimit } from "./ratelimit.ts";
+import { collectSubscriptions } from "./subscriptions.ts";
 import { fetchAuthoritativeVideo, findChannels, getAvatarImage, getChannelFeed, getVideoChapters, isChannelId, isVideoId } from "./youtube.ts";
 import { CANONICAL_RUBRIC_VERSION, isDefaultPrompt, judgmentKey } from "../src/lib/filter.ts";
 import { sanitizeRatingsMap } from "../src/lib/ratings.ts";
@@ -161,6 +164,7 @@ app.get("/api/auth/status", (c) => {
     user,
     syncEnabled: isDbReady() && Boolean(session),
     publicSignup: isPublicSignupEnabled(),
+    youtubeConnect: isYoutubeConnectEnabled(),
     mediaToken: session ? createMediaToken(session) : undefined,
     methods: {
       google: isGoogleAuthEnabled(),
@@ -172,6 +176,22 @@ app.get("/api/auth/status", (c) => {
 app.get("/api/auth/google", (c) => startGoogleAuth(c));
 app.get("/api/auth/google/callback", (c) => finishGoogleAuth(c));
 app.post("/api/auth/native/exchange", (c) => exchangeNativeAuthCode(c));
+app.get("/api/auth/youtube", (c) => startYoutubeConnect(c));
+
+/** Collect the subscriptions copied by /api/auth/youtube, using the one-time code from its redirect. */
+app.post("/api/me/subscriptions", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const session = getSession(c);
+  if (!session) return c.json({ error: "Sign in first." }, 401);
+  const limited = enforceRateLimit(c, "subscriptions", 20, 15 * 60_000);
+  if (limited) return limited;
+  const parsed = await readJsonWithCap<{ code?: unknown; codeVerifier?: unknown }>(c, 4 * 1024);
+  if (!parsed.ok) return parsed.res;
+  const { code, codeVerifier } = parsed.data ?? {};
+  const channels = collectSubscriptions(String(code ?? ""), session.uid, String(codeVerifier ?? ""));
+  if (!channels) return c.json({ error: "That link has expired." }, 410);
+  return c.json({ channels });
+});
 
 app.post("/api/auth/login", async (c) => {
   c.header("Cache-Control", "no-store");
@@ -492,7 +512,7 @@ app.get("/api/channel/:id/videos", async (c) => {
 /** Batched channel refresh so clients fetch up to 50 channels + any already-cached AI judgments in one round-trip. */
 app.post("/api/channels/batch", async (c) => {
   c.header("Cache-Control", "no-store");
-  const limited = enforceRateLimit(c, "channels-batch", 15, 15 * 60_000);
+  const limited = enforceRateLimit(c, "channels-batch", 45, 15 * 60_000);
   if (limited) return limited;
 
   const parsed = await readJsonWithCap<{ ids?: unknown[] }>(c, 32 * 1024);

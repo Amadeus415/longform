@@ -60,6 +60,17 @@ Conclusion (21:00 - 24:30)
     expect(parseChapters("0:00 A\n5:00 B\n3:00 C\n9:00 D")).toEqual([[0, "A"], [300, "B"], [540, "D"]]);
   });
 
+  it("stays fast on divider lines and long runs of spaces", () => {
+    const divider = "-".repeat(47); // from a real description that froze the server
+    const started = performance.now();
+    expect(parseChapters([divider, "0:00 Intro", "*".repeat(200), "5:00 Middle", `x${" ".repeat(4000)}y`, "9:00 End"].join("\n"))).toEqual([
+      [0, "Intro"],
+      [300, "Middle"],
+      [540, "End"],
+    ]);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
   it("ignores timestamps in the middle of sentences", () => {
     expect(parseChapters("We recorded this at 10:30 in the morning\nAnd again at 11:45 and 12:00")).toEqual([]);
   });

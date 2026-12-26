@@ -23,8 +23,9 @@ import {
 } from "./lib/native";
 import { refreshNews } from "./lib/newsFeed";
 import { restore } from "./lib/player";
-import { getState, useStore } from "./lib/store";
+import { claimLibrary, getState, useStore } from "./lib/store";
 import { flushPendingSync, pullAndSync, startCloudSync, stopCloudSync, useSyncStatus } from "./lib/sync";
+import { loadSubscriptions, receiveYoutubeReturn, useYoutubeImport } from "./lib/youtubeImport";
 import { Feed } from "./views/Feed";
 import { Lock } from "./views/Lock";
 import { MiniPlayer, PlayerSheet } from "./views/Player";
@@ -42,6 +43,7 @@ const Library = lazy(() => loadLibrary().then((m) => ({ default: m.Library })));
 const Channels = lazy(() => import("./views/Channels").then((m) => ({ default: m.Channels })));
 const Channel = lazy(() => loadChannel().then((m) => ({ default: m.Channel })));
 const Ratings = lazy(() => import("./views/Ratings").then((m) => ({ default: m.Ratings })));
+const YoutubeImport = lazy(() => import("./views/YoutubeImport").then((m) => ({ default: m.YoutubeImport })));
 const NewsSources = lazy(() => import("./views/NewsSources").then((m) => ({ default: m.NewsSources })));
 const Onboarding = lazy(() => import("./views/Onboarding").then((m) => ({ default: m.Onboarding })));
 
@@ -62,6 +64,8 @@ type AuthState = {
   email?: string;
   name?: string;
   authError?: string | null;
+  publicSignup?: boolean;
+  youtubeConnect?: boolean;
   methods: { google: boolean; password: boolean };
 };
 
@@ -71,6 +75,7 @@ export function App() {
   const channelCount = useStore((s) => s.channels.length);
   const newsSourceCount = useStore((s) => s.newsSources.length);
   const sync = useSyncStatus();
+  const importing = useYoutubeImport().step;
   const [auth, setAuth] = useState<AuthState>({
     checking: true,
     needsServer: false,
@@ -105,6 +110,7 @@ export function App() {
       if (typeof data.mediaToken === "string") {
         await setAuthTokens({ mediaToken: data.mediaToken });
       }
+      if (typeof data.user?.id === "string" && claimLibrary(data.user.id)) return location.reload();
       setAuth({
         checking: false,
         needsServer: false,
@@ -116,6 +122,8 @@ export function App() {
         email: typeof data.user?.email === "string" ? data.user.email : typeof data.email === "string" ? data.email : undefined,
         name: typeof data.user?.name === "string" ? data.user.name : undefined,
         authError: null,
+        publicSignup: Boolean(data.publicSignup),
+        youtubeConnect: Boolean(data.youtubeConnect),
         methods: { google: Boolean(data.methods?.google), password: Boolean(data.methods?.password) },
       });
     } catch {
@@ -178,6 +186,7 @@ export function App() {
       await closeAuthBrowser();
       try {
         const parsed = new URL(rawUrl);
+        if (receiveYoutubeReturn(parsed.searchParams)) return;
         const authError = parsed.searchParams.get("authError");
         if (authError) {
           setAuth((a) => ({ ...a, authError }));
@@ -214,6 +223,11 @@ export function App() {
       setAuth((a) => (a.protected ? { ...a, authenticated: false, syncEnabled: false, email: undefined, name: undefined } : a));
     });
   }, []);
+
+  // Back from connecting YouTube: collect the subscriptions once we know who is signed in.
+  useEffect(() => {
+    if (!auth.checking && auth.authenticated && importing === "loading") loadSubscriptions();
+  }, [auth.checking, auth.authenticated, importing]);
 
   // Cloud sync lifecycle when authenticated.
   useEffect(() => {
@@ -285,6 +299,7 @@ export function App() {
       <>
         <Lock
           methods={auth.methods}
+          signup={auth.publicSignup}
           needsServer={auth.needsServer}
           serverUrl={auth.serverUrl}
           initialError={auth.authError}
@@ -316,23 +331,28 @@ export function App() {
     );
   }
 
-  if (!channelCount && !newsSourceCount && route === "feed") {
-    return (
-      <>
-        <Suspense fallback={null}>
-          <Onboarding />
-        </Suspense>
-        <Toasts />
-      </>
-    );
-  }
-
   const signOut = async () => {
+    await flushPendingSync(); // the last few seconds of changes, while we can still save them
     stopCloudSync();
     await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     await clearAuthTokens();
     setAuth((a) => ({ ...a, authenticated: false, syncEnabled: false, email: undefined, name: undefined }));
   };
+
+  if (importing !== "idle" || (!channelCount && !newsSourceCount && route === "feed")) {
+    return (
+      <>
+        <Suspense fallback={null}>
+          {importing !== "idle" ? (
+            <YoutubeImport />
+          ) : (
+            <Onboarding youtubeConnect={Boolean(auth.youtubeConnect)} account={auth.email} onSignOut={auth.protected ? signOut : undefined} />
+          )}
+        </Suspense>
+        <Toasts />
+      </>
+    );
+  }
 
   const changeServer = () => {
     stopCloudSync();
@@ -373,7 +393,7 @@ export function App() {
               onChangeServer={isNative() && auth.serverUrl ? changeServer : undefined}
             />
           )}
-          {route === "library/channels" && <Channels />}
+          {route === "library/channels" && <Channels youtubeConnect={Boolean(auth.youtubeConnect)} />}
           {route.startsWith("channel/") && <Channel key={route} id={route.slice("channel/".length)} />}
           {route === "library/sources" && <NewsSources />}
           {route === "library/ratings" && <Ratings />}

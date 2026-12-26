@@ -638,6 +638,11 @@ function avatarFrom(channel: any): string | null {
   return url ? url.replace(/=s\d+/, "=s176") : null;
 }
 
+/** Keep an avatar address we were already given, so showing it doesn't cost a request to YouTube. */
+export function rememberAvatar(channelId: string, url: string): void {
+  remember(`avatar:${channelId}`, AVATAR_TTL, url.replace(/=s\d+-/, "=s176-"), "avatars");
+}
+
 /**
  * The avatar image itself. The server downloads each one once a day and serves it from memory, so
  * phones never hit Google's image CDN directly (it rate-limits busy addresses).

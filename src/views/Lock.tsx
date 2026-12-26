@@ -13,6 +13,7 @@ const AUTH_ERRORS: Record<string, string> = {
 
 export function Lock({
   methods,
+  signup = false,
   needsServer = false,
   serverUrl = "",
   initialError = null,
@@ -21,6 +22,8 @@ export function Lock({
   onUnlocked,
 }: {
   methods: { google: boolean; password: boolean };
+  /** Anyone with a Google account may join, so greet people who have never heard of Longform. */
+  signup?: boolean;
   needsServer?: boolean;
   serverUrl?: string;
   initialError?: string | null;
@@ -191,8 +194,12 @@ export function Lock({
     <div className="lock-screen">
       <div className="lock-card">
         <img className="appicon" src="/icons/icon-512.png" alt="" />
-        <h1>Longform</h1>
-        <p className="lede">Sign in to open your videos, lock-screen audio, and daily news brief.</p>
+        <h1>{signup ? "Your YouTube, long-form only." : "Longform"}</h1>
+        <p className="lede">
+          {signup
+            ? "The channels you already follow, without the Shorts, the clickbait, or the endless feed."
+            : "Sign in to open your videos, lock-screen audio, and daily news brief."}
+        </p>
 
         {methods.google && (
           <button className="btn big google-btn press" type="button" onClick={startGoogle}>
@@ -200,6 +207,7 @@ export function Lock({
             <span>Continue with Google</span>
           </button>
         )}
+        {signup && methods.google && <p className="fine-print">New here? This creates your account.</p>}
 
         {methods.google && methods.password && <div className="lock-divider"><span>or passcode</span></div>}
 

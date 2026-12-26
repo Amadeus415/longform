@@ -117,7 +117,8 @@ export function Frame({
   );
 }
 
-export function Avatar({ id, title, size = 36, ring }: { id: string; title: string; size?: number; ring?: boolean }) {
+/** A channel’s picture. `src` skips our server when we already know the address, as in a long import list. */
+export function Avatar({ id, title, size = 36, ring, src }: { id: string; title: string; size?: number; ring?: boolean; src?: string }) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const initials = title.replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
@@ -127,8 +128,10 @@ export function Avatar({ id, title, size = 36, ring }: { id: string; title: stri
         <span className="avatar-initials" style={{ fontSize: size * 0.38 }}>{initials || "?"}</span>
       ) : (
         <img
-          src={apiMediaUrl(`/api/avatar/${id}`)}
+          src={src ?? apiMediaUrl(`/api/avatar/${id}`)}
           alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
           decoding="async"
           className={loaded ? "loaded" : ""}
           onLoad={() => setLoaded(true)}
