@@ -3,7 +3,8 @@ import type { Chapter } from "./types";
 const CORE_STAMP = String.raw`(?:\d{1,2}:)?\d{1,2}:\d{2}`;
 const STAMP = String.raw`[(\[]?(${CORE_STAMP})[)\]]?`;
 const RANGE_END = String.raw`(?:\s*(?:[-–—−~]|to)\s*[(\[]?${CORE_STAMP}[)\]]?)?`;
-const PREFIX = String.raw`^(?:[\s•·▪▸►▶➤→\-*]+|\d+[.)]\s+|\*{2})*`;
+// Each alternative must match exactly one way: a repeat inside this repeat hangs on a line like "--------------------".
+const PREFIX = String.raw`^(?:[\s•·▪▸►▶➤→\-*]|\d+[.)]\s)*`;
 const SEPARATOR = String.raw`(?:\*{2})?\s*(?:->|=>|[-–—−:|•·→])?\s*`;
 
 // "0:00 Intro", "1. (0:00 - 2:15) Intro", "- **12:30** Scaling laws"
@@ -60,7 +61,7 @@ export function parseChapters(description: string): Chapter[] {
   if (!description) return [];
   const chapters: Chapter[] = [];
   for (const raw of description.split(/\r?\n/)) {
-    const line = raw.trim();
+    const line = raw.replace(/\s+/g, " ").trim(); // long runs of spaces make the patterns above slow
     if (!line) continue;
     let stamp: string | undefined;
     let title: string | undefined;
